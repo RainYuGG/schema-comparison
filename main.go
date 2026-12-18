@@ -65,6 +65,21 @@ func execute(ctx context.Context, args []string) error {
 			return errors.New("unknown peer group")
 		}
 	}
+	if cmd != "cleanup" {
+		for _, g := range cfg.Groups {
+			seen := make(map[string]string)
+			for _, p := range g.Databases {
+				dsn := os.Getenv(p.DSNEnv)
+				if dsn == "" {
+					continue
+				} // Record missing credentials as a failed peer on run.
+				if prior, ok := seen[dsn]; ok {
+					return fmt.Errorf("duplicate Oracle DSN in %s for %s and %s", g.Name, prior, p.Name)
+				}
+				seen[dsn] = p.Name
+			}
+		}
+	}
 	db, err := openReport(ctx, cfg)
 	if err != nil {
 		return err
@@ -128,7 +143,10 @@ func openReport(ctx context.Context, c Config) (*sql.DB, error) {
 	if cfg.WriteTimeout == 0 {
 		cfg.WriteTimeout = c.Collector.QueryTimeout
 	}
-	cfg.Params = mapCopyWithUTC(cfg.Params)
+	if cfg.Params == nil {
+		cfg.Params = make(map[string]string)
+	}
+	cfg.Params["time_zone"] = "'+00:00'"
 	connector, err := mysql.NewConnector(cfg)
 	if err != nil {
 		return nil, errors.New("invalid MariaDB configuration")
@@ -140,14 +158,6 @@ func openReport(ctx context.Context, c Config) (*sql.DB, error) {
 		return nil, fmt.Errorf("MariaDB unavailable: %s", safeError(err))
 	}
 	return db, nil
-}
-
-func mapCopyWithUTC(params map[string]string) map[string]string {
-	if params == nil {
-		params = make(map[string]string)
-	}
-	params["time_zone"] = "'+00:00'"
-	return params
 }
 
 func validateReport(ctx context.Context, db *sql.DB) error {

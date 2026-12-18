@@ -23,7 +23,13 @@ func TestOraclePilot(t *testing.T) {
 		}
 		defer db.Close()
 		result := map[Key]Attributes{}
-		err = collect(context.Background(), db, []string{"APP", "GONE"}, 2*time.Minute, func(o Object) error { result[o.Key] = o.Attrs; return nil })
+		err = collect(context.Background(), db, []string{"APP", "GONE"}, 2*time.Minute, func(o Object) error {
+			if _, exists := result[o.Key]; exists {
+				t.Errorf("duplicate generated identity %v", o.Key)
+			}
+			result[o.Key] = o.Attrs
+			return nil
+		})
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -91,6 +91,11 @@ func readObjects(ctx context.Context, tx *sql.Tx, q dictionaryQuery, owner strin
 		dest[i] = &vals[i]
 	}
 	var pending Object
+	// Generated definitions can repeat, including identical unnamed checks.
+	// The queries order mutable flags before Oracle names within each table,
+	// giving copies a deterministic position even when the names change.
+	var generatedTable string
+	copies := make(map[string]int)
 	flush := func() error {
 		if pending.Kind == "" {
 			return nil
@@ -103,7 +108,13 @@ func readObjects(ctx context.Context, tx *sql.Tx, q dictionaryQuery, owner strin
 				delete(structural, n)
 			}
 			body, _ := json.Marshal(structural)
-			pending.Name = fmt.Sprintf("generated-%x", sha256.Sum256(body))
+			if generatedTable != pending.Table {
+				clear(copies)
+				generatedTable = pending.Table
+			}
+			name := fmt.Sprintf("generated-%x", sha256.Sum256(body))
+			copies[name]++
+			pending.Name = fmt.Sprintf("%s-%d", name, copies[name])
 		}
 		return emit(pending)
 	}

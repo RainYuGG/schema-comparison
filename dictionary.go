@@ -32,7 +32,7 @@ var dictionary = []dictionaryQuery{
  LEFT JOIN sys.dba_constraints r ON r.owner=c.r_owner AND r.constraint_name=c.r_constraint_name
  LEFT JOIN sys.dba_cons_columns rc ON rc.owner=r.owner AND rc.constraint_name=r.constraint_name AND rc.table_name=r.table_name AND rc.position=cc.position
  WHERE c.owner=:1 AND c.constraint_type IN ('P','U','R','C')
- ORDER BY c.table_name,c.constraint_name,cc.position`},
+ ORDER BY c.table_name,c.status,c.validated,c.rely,c.deferred,c.deferrable,c.constraint_name,cc.position`},
 	{"INDEX", `SELECT i.table_name parent_name, i.index_name obj_name, i.owner index_owner,
  i.generated is_generated, i.index_type, i.uniqueness, i.visibility, i.ityp_owner, i.ityp_name,
  c.column_position pos, c.column_name "COLUMN", c.descend, e.column_expression "EXPRESSION"
@@ -40,7 +40,7 @@ var dictionary = []dictionaryQuery{
  LEFT JOIN sys.dba_ind_columns c ON c.index_owner=i.owner AND c.index_name=i.index_name AND c.table_owner=i.table_owner AND c.table_name=i.table_name
  LEFT JOIN sys.dba_ind_expressions e ON e.index_owner=i.owner AND e.index_name=i.index_name AND e.column_position=c.column_position
  WHERE i.table_owner=:1 AND i.index_type NOT IN ('LOB','IOT - TOP') AND i.secondary='N'
- ORDER BY i.table_name,i.owner,i.index_name,c.column_position`},
+ ORDER BY i.table_name,i.owner,i.visibility,i.index_name,c.column_position`},
 	{"SYNONYM", `SELECT owner obj_owner, synonym_name obj_name, table_owner, table_name, db_link
  FROM sys.dba_synonyms WHERE owner=:1 OR (owner='PUBLIC' AND table_owner=:2)`},
 	{"GRANT", `SELECT table_name obj_name, type object_type, grantor, grantee, privilege, grantable, hierarchy

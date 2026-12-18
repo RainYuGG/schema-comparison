@@ -15,6 +15,7 @@ grant select on sys.dba_ind_expressions to LOG;
 grant select on sys.dba_synonyms to LOG;
 grant select on sys.dba_tab_privs to LOG;
 create user APP no authentication quota unlimited on users;
+create table APP.DUP (x number, check (x > 0), check (x > 0));
 create table APP.REF (A number, B number, primary key (A,B));
 create table APP.ORDERS (
  ID number(&digits) not null, B number, "Mixed" varchar2(32 char) invisible default 'a  B',
@@ -30,6 +31,6 @@ begin
   for i in 1..800 loop
     stmt := stmt || '''val' || i || ''',';
   end loop;
-  execute immediate stmt || '''FINISH''))';
+  execute immediate stmt || '''FINISH&digits''))';
 end;
 /

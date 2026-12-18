@@ -13,7 +13,7 @@ cp config.example.yaml config.yaml
 
 1. **Oracle** — Use a dedicated account with CREATE SESSION and SELECT on the eleven views in [oracle-grants.sql](deploy/oracle-grants.sql). Review those grants with the DBA. Connect to each application PDB service directly. These dictionary privileges cover all owners even though the collector filters them. Keep this account separate from application users.
 2. **MariaDB** — Create a dedicated database (tested on MariaDB 11.4). Apply [001_report.sql](migrations/001_report.sql) as its long-lived schema owner. That account remains the definer for the reporting views. The collector needs SELECT, INSERT, UPDATE and DELETE on the report database. The Grafana account only needs SELECT on the four views. Use distinct credentials and restrict access by host.
-3. **Configuration** — Edit [config.yaml](config.example.yaml). Set one exact, case-sensitive owner list per group. Supply at least two distinct database services per group. Use uppercase for ordinary Oracle identifiers. Group and peer labels can contain letters, digits, underscores, dots and hyphens. Each DSN is an environment variable reference.
+3. **Configuration** — Edit [config.yaml](config.example.yaml). Set one exact, case-sensitive owner list per group. Supply at least two distinct database services per group. Duplicate DSN values are rejected. Check separately that service aliases point to different databases. Use uppercase for ordinary Oracle identifiers. Group and peer labels can contain letters, digits, underscores, dots and hyphens. Each DSN is an environment variable reference.
 
 Example grants for existing, host-restricted MariaDB accounts, after creating the schema and running the migration.
 
@@ -62,6 +62,7 @@ Install the binary and [nightly wrapper](deploy/compare-nightly) under `/opt/sch
 ```
 
 ## Grafana
+The [dashboard preview](docs/grafana-differences.png) shows two disposable Oracle fixtures using the sample group name. It includes a grant missing from DB02 and a column precision of 10 on DB01 and 12 on DB02.
 
 Add the built-in MySQL data source using the view-only account, the report database, and session timezone `+00:00`. Import the three JSON files from [grafana](grafana/) and select the data source in the dashboard. Times are UTC. Tested with Grafana 11.4.
 
@@ -88,4 +89,5 @@ There is no reference database. Each logical object has a case-sensitive identit
 
 - Set `TEST_MARIADB` to a MariaDB DSN for a dedicated empty database ending in `_test`. The test user needs DDL and DML permissions.
 - For the two-target tests, start two independent Oracle Free instances with FREEPDB1. In SQL*Plus as a local administrator define `pw` to a fresh test password and `digits` to 10 on the first and 12 on the second. Run [testdata/oracle.sql](testdata/oracle.sql) in each, then run `GRANT SELECT ON APP.ORDERS TO LOG;` on the first **fixture only**, to create the grant difference. Set `TEST_ORACLE_1` and `TEST_ORACLE_2` to their LOG DSNs.
-- Run `go test -race -count=1 ./...` and `go vet ./...`. The suite checks the Oracle driver, batch replacement, interrupted publication, cleanup, overlap, command behavior and dashboard SQL. The end-to-end test intentionally leaves a stale report on the test database.
+- Optionally set `TEST_VIEWER_DSN` to a view-only test account in the same database to check base-table denial and long check expressions through the reporting view.
+- Run `go test -race -count=1 ./...` and `go vet ./...`. The suite checks the Oracle driver, batch replacement, interrupted publication, cleanup, overlap, command behavior and dashboard SQL. The end-to-end test simulates a failed collection after a successful publication.
