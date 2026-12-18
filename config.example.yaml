@@ -1,0 +1,16 @@
+collector:
+  max_concurrency: 2
+  query_timeout: 120s
+  retention_days: 90
+
+report:
+  dsn_env: MARIADB_DSN
+
+groups:
+  - name: production
+    owners: [APP, APP_LOG]
+    databases:
+      - name: DB01
+        dsn_env: ORACLE_DB01_DSN
+      - name: DB02
+        dsn_env: ORACLE_DB02_DSN
