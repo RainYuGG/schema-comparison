@@ -96,7 +96,9 @@ func (l *jobLock) publish(ctx context.Context, id int64, group string) error {
 
 // Called only with the job lock held, before a job or after all workers exit.
 // Bound individual deletes so removing large snapshots doesn't lock a whole run.
-func cleanup(ctx context.Context, db *sql.DB, days int) error {
+func cleanup(ctx context.Context, db interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}, days int) error {
 	for _, query := range []string{
 		`UPDATE collection_runs SET status='FAILED',finished_at=UTC_TIMESTAMP(6),error_message='job interrupted' WHERE status='RUNNING'`,
 		`UPDATE database_runs SET status='FAILED',finished_at=UTC_TIMESTAMP(6),error_message='job interrupted' WHERE status IN ('RUNNING','PENDING')`,

@@ -1,0 +1,12 @@
+grant create session to LOG;
+grant select on sys.dba_users to LOG;
+grant select on sys.dba_tables to LOG;
+grant select on sys.dba_tab_cols to LOG;
+grant select on sys.dba_tab_identity_cols to LOG;
+grant select on sys.dba_constraints to LOG;
+grant select on sys.dba_cons_columns to LOG;
+grant select on sys.dba_indexes to LOG;
+grant select on sys.dba_ind_columns to LOG;
+grant select on sys.dba_ind_expressions to LOG;
+grant select on sys.dba_synonyms to LOG;
+grant select on sys.dba_tab_privs to LOG;

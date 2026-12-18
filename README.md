@@ -1,0 +1,91 @@
+# Oracle schema comparison
+
+Compare groups of Oracle 19c+ databases from a central job host. A single Go executable reads the Oracle dictionary as `LOG`, stages metadata in MariaDB and publishes a report only after every peer in the group succeeds. Grafana reads four MariaDB views. There are no dashboard connections to Oracle.
+
+## Setup
+
+Build with Go 1.25 or newer. No Oracle Client is needed.
+
+```sh
+CGO_ENABLED=0 go build -trimpath -o schema-comparison .
+cp config.example.yaml config.yaml
+```
+
+1. **Oracle** — Use a dedicated account with CREATE SESSION and SELECT on the eleven views in [oracle-grants.sql](deploy/oracle-grants.sql). Review those grants with the DBA. Connect to each application PDB service directly. These dictionary privileges cover all owners even though the collector filters them. Keep this account separate from application users.
+2. **MariaDB** — Create a dedicated database (tested on MariaDB 11.4). Apply [001_report.sql](migrations/001_report.sql) as its long-lived schema owner. That account remains the definer for the reporting views. The collector needs SELECT, INSERT, UPDATE and DELETE on the report database. The Grafana account only needs SELECT on the four views. Use distinct credentials and restrict access by host.
+3. **Configuration** — Edit [config.yaml](config.example.yaml). Set one exact, case-sensitive owner list per group. Supply at least two distinct database services per group. Use uppercase for ordinary Oracle identifiers. Group and peer labels can contain letters, digits, underscores, dots and hyphens. Each DSN is an environment variable reference.
+
+Example grants for existing, host-restricted MariaDB accounts, after creating the schema and running the migration.
+
+```sh
+mariadb -h report.example -u schema_owner -p schema_report < migrations/001_report.sql
+```
+
+```sql
+GRANT SELECT, INSERT, UPDATE, DELETE ON schema_report.* TO 'collector'@'job.example';
+GRANT SELECT ON schema_report.report_status  TO 'grafana'@'grafana.example';
+GRANT SELECT ON schema_report.report_health  TO 'grafana'@'grafana.example';
+GRANT SELECT ON schema_report.report_summary TO 'grafana'@'grafana.example';
+GRANT SELECT ON schema_report.report_details TO 'grafana'@'grafana.example';
+```
+
+Example format for a protected environment file. Replace the placeholders with secrets from your environment. URL-encode Oracle credentials. Configure verified TLS or approved Oracle network encryption according to your site's policy. The Oracle examples show TCP service addresses only.
+
+```sh
+MARIADB_DSN='collector:secret@tcp(report.example:3306)/schema_report?tls=true'
+ORACLE_DB01_DSN='oracle://LOG:secret@db01.example:1521/APP_PDB'
+ORACLE_DB02_DSN='oracle://LOG:secret@db02.example:1521/APP_PDB'
+```
+
+Export these assignments in the job environment. Never commit credentials. Full defaults and expressions may contain sensitive text. Restrict database access, protect MariaDB storage and backups and isolate the Grafana data source for authorized reviewers. Dashboard permissions alone do not prevent other data source users from querying the views.
+
+## Run
+
+```sh
+./schema-comparison validate --config config.yaml
+./schema-comparison run --group production
+./schema-comparison run
+./schema-comparison cleanup
+```
+
+- `validate` checks configuration, MariaDB views, Oracle connections and dictionary projections without fetching dictionary rows. Run a full pilot to check write grants, data and cost.
+- `run` processes groups sequentially. It uses one read-only Oracle transaction per peer, two concurrent peers by default, and a 120-second timeout per query. A MariaDB named lock prevents overlapping scheduled and manual runs. Use a single MariaDB writer endpoint for all jobs.
+- `cleanup` runs automatically at job start and after each group. It clears abandoned work and retains 90 days of counts and health by default. The current published run stays available even if older. Use manual cleanup after a crash. All commands accept `--config` and default to `config.yaml`. Only validate and run accept `--group`.
+- Differences are successful results. Invalid configurations, overlap and failed runs return nonzero. Capture JSON stderr in the scheduler. Failed groups retain the last successful report. The dashboard flags failed attempts or reports older than 26 hours as stale.
+
+**Rollout.** Pilot two representative services in a quiet window. Confirm the service names, owners, permission coverage, long expressions, generated names, collection times, source CPU/IO and report storage. Timeouts, insufficient undo and connection failures invalidate the affected group. There is no common timestamp across services. Avoid DDL deployments during collection and review per-peer times before interpreting drift. Increase group size only after measuring impact. Tune concurrency, query timeout and retention in YAML.
+
+Install the binary and [nightly wrapper](deploy/compare-nightly) under `/opt/schema-comparison/` and keep `config.yaml` and trusted `collector.env` under `/etc/schema-comparison/` with mode 0600 for the job account. Add to that account's crontab on a host using Asia/Taipei time.
+
+```cron
+0 2 * * * /opt/schema-comparison/compare-nightly
+```
+
+## Grafana
+
+Add the built-in MySQL data source using the view-only account, the report database, and session timezone `+00:00`. Import the three JSON files from [grafana](grafana/) and select the data source in the dashboard. Times are UTC. Tested with Grafana 11.4.
+
+| Dashboard | What to look for |
+| --- | --- |
+| Overview | Published vs latest attempt, matched/missing/different counts, historical trends and totals by peer, owner and type |
+| Differences | Filter by group, peer, owner, object and type. Zero in the matrix indicates absence. Equal numbers in the same row share a definition. Inspect the variant detail for full expressions. |
+| Collection health | Peer failures, error codes, durations, object volume and failed runs |
+
+The matrix limits results to 10,000 memberships and the details panel to 2,000 variants. Narrow the filters on large reports. Use the views directly for unbounded analysis.
+
+## Comparison rules
+
+There is no reference database. Each logical object has a case-sensitive identity and a SHA-256 fingerprint over its ordered JSON definition. The comparison streams staged metadata by identity. A missing peer gives the object status MISSING even if multiple present variants exist. Otherwise multiple variants give DIFFERENT. Peer counts show local absence and participation in differing definitions. The empty peer in `report_summary` stores group totals.
+
+- Compare table presence and logical organization, user columns including invisible columns, type/length/precision/scale, order, nullability, defaults, virtual expressions and identity settings. Report a missing table once and compare children among the peers containing that table. Missing expected owners are visible even if absent everywhere.
+- Compare primary, unique, foreign and check constraints, ordered references, enforcement, indexes, sort direction, visibility and function expressions. Oracle-generated constraints and indexes use structural identities. A changed generated structure can appear as two missing variants. User names remain significant.
+- Compare private synonyms and public synonyms targeting selected owners, including link names. Compare direct object grants to users, roles and PUBLIC. A grant is identified by object, type, grantor, grantee and privilege. Grant options and hierarchy are attributes.
+- Expression text retains literal case and whitespace apart from outer trimming. Semantically equivalent SQL written differently can show as drift. The collector never reads application rows or modifies Oracle. It excludes physical storage, partition layouts, optimizer statistics, generated internal columns, effective privileges, executable code, view SQL and sequence definitions.
+
+## Tests
+
+`go test ./...` runs offline tests. Integration tests opt in through environment variables. Use **only disposable databases**. The tests create views, publish reports and prune data.
+
+- Set `TEST_MARIADB` to a MariaDB DSN for a dedicated empty database ending in `_test`. The test user needs DDL and DML permissions.
+- For the two-target tests, start two independent Oracle Free instances with FREEPDB1. In SQL*Plus as a local administrator define `pw` to a fresh test password and `digits` to 10 on the first and 12 on the second. Run [testdata/oracle.sql](testdata/oracle.sql) in each, then run `GRANT SELECT ON APP.ORDERS TO LOG;` on the first **fixture only**, to create the grant difference. Set `TEST_ORACLE_1` and `TEST_ORACLE_2` to their LOG DSNs.
+- Run `go test -race -count=1 ./...` and `go vet ./...`. The suite checks the Oracle driver, batch replacement, interrupted publication, cleanup, overlap, command behavior and dashboard SQL. The end-to-end test intentionally leaves a stale report on the test database.

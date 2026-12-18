@@ -1,0 +1,459 @@
+{
+  "uid": "oracle-schema-differences",
+  "title": "Oracle schema · Differences",
+  "tags": [
+    "oracle-schema"
+  ],
+  "schemaVersion": 39,
+  "version": 1,
+  "timezone": "utc",
+  "time": {
+    "from": "now-30d",
+    "to": "now"
+  },
+  "refresh": "15m",
+  "panels": [
+    {
+      "title": "Publication and freshness",
+      "description": "A failed attempt or a publication older than 26 hours marks results stale. All times are UTC.",
+      "type": "table",
+      "datasource": {
+        "type": "mysql",
+        "uid": "${source}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 24,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "mysql",
+            "uid": "${source}"
+          },
+          "rawSql": "SELECT IF(stale, 'STALE', 'CURRENT') AS Freshness, latest_status AS Attempt, published_run AS Published, published_at AS 'Published UTC', latest_run AS Latest, started_at AS 'Started UTC', error_message AS Error FROM report_status WHERE group_name = ${fleet:sqlstring}",
+          "format": "table",
+          "editorMode": "code",
+          "rawQuery": true
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false,
+          "enablePagination": false
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "cellOptions": {
+              "type": "auto"
+            },
+            "filterable": true
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Freshness"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "STALE": {
+                        "color": "red",
+                        "text": "STALE",
+                        "index": 0
+                      },
+                      "CURRENT": {
+                        "color": "green",
+                        "text": "CURRENT",
+                        "index": 1
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "id": 1
+    },
+    {
+      "title": "Peer matrix · 0 means missing",
+      "description": "Numbers identify matching definitions within each row. Empty cells can be suppressed children. Narrow the filters for results above 10,000 memberships.",
+      "type": "table",
+      "datasource": {
+        "type": "mysql",
+        "uid": "${source}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 4,
+        "w": 24,
+        "h": 10
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "mysql",
+            "uid": "${source}"
+          },
+          "rawSql": "SELECT CONCAT(item,' · ',IF(object_type='OWNER','',CONCAT(owner_name,'.')),IF(table_name='' OR table_name=object_name,'',CONCAT(table_name,'.')),object_name,' [',object_type,']') AS ObjectKey, peer AS Peer, variant AS Variant FROM report_details WHERE group_name = ${fleet:sqlstring} AND (${owner:sqlstring}='*' OR HEX(owner_name)=${owner:sqlstring}) AND (${kind:sqlstring}='*' OR HEX(object_type)=${kind:sqlstring}) AND (${peer:sqlstring}='*' OR HEX(peer)=${peer:sqlstring}) AND (${object:sqlstring}='*' OR HEX(object_name)=${object:sqlstring}) ORDER BY item, peer LIMIT 10000",
+          "format": "table",
+          "editorMode": "code",
+          "rawQuery": true
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "cellHeight": "md",
+        "footer": {
+          "show": false,
+          "enablePagination": true
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "cellOptions": {
+              "type": "auto"
+            },
+            "filterable": true
+          }
+        },
+        "overrides": []
+      },
+      "transformations": [
+        {
+          "id": "groupingToMatrix",
+          "options": {
+            "columnField": "Peer",
+            "rowField": "ObjectKey",
+            "valueField": "Variant",
+            "emptyValue": "null"
+          }
+        }
+      ],
+      "id": 2
+    },
+    {
+      "title": "Definitions by variant",
+      "description": "Expand Definition for the full JSON. Filter by object for groups with over 2,000 variants. A missing object can also have multiple present variants.",
+      "type": "table",
+      "datasource": {
+        "type": "mysql",
+        "uid": "${source}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 14,
+        "w": 24,
+        "h": 14
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "mysql",
+            "uid": "${source}"
+          },
+          "rawSql": "SELECT item AS ID, owner_name AS Owner, table_name AS Parent, object_type AS Type, object_name AS ObjectName, diff_status AS Status, changed_attributes AS Changed, CASE WHEN variant=0 THEN 'Absent' WHEN changed_attributes<>'' AND INSTR(changed_attributes, ',')=0 THEN JSON_UNQUOTE(JSON_EXTRACT(MAX(definition), CONCAT('$.\"',changed_attributes,'\"'))) ELSE NULL END AS Value, variant AS Variant, GROUP_CONCAT(peer ORDER BY peer SEPARATOR ', ') AS Peers, MAX(definition) AS Definition, qualifier AS Qualifier FROM report_details WHERE group_name = ${fleet:sqlstring} AND (${owner:sqlstring}='*' OR HEX(owner_name)=${owner:sqlstring}) AND (${kind:sqlstring}='*' OR HEX(object_type)=${kind:sqlstring}) AND (${peer:sqlstring}='*' OR HEX(peer)=${peer:sqlstring}) AND (${object:sqlstring}='*' OR HEX(object_name)=${object:sqlstring}) GROUP BY item,owner_name,table_name,object_type,object_name,qualifier,diff_status,changed_attributes,variant ORDER BY item,variant LIMIT 2000",
+          "format": "table",
+          "editorMode": "code",
+          "rawQuery": true
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false,
+          "enablePagination": true
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "cellOptions": {
+              "type": "auto"
+            },
+            "filterable": true
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Definition"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 450
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "json-view"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "ID"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 66
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Type"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 105
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Variant"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 90
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Value"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 125
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Status"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 115
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Peers"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 128
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Owner"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 116
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Parent"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 118
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Changed"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 140
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "ObjectName"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 155
+              }
+            ]
+          }
+        ]
+      },
+      "id": 3
+    }
+  ],
+  "templating": {
+    "list": [
+      {
+        "type": "datasource",
+        "name": "source",
+        "label": "Report database",
+        "query": "mysql",
+        "refresh": 1,
+        "current": {},
+        "options": []
+      },
+      {
+        "type": "query",
+        "name": "fleet",
+        "label": "Peer group",
+        "query": "SELECT group_name FROM report_status ORDER BY group_name",
+        "definition": "SELECT group_name FROM report_status ORDER BY group_name",
+        "datasource": {
+          "type": "mysql",
+          "uid": "${source}"
+        },
+        "refresh": 1,
+        "sort": 0,
+        "options": [],
+        "current": {},
+        "multi": false,
+        "includeAll": false
+      },
+      {
+        "type": "query",
+        "name": "owner",
+        "label": "Owner",
+        "query": "SELECT 'All' AS __text,'*' AS __value UNION ALL SELECT DISTINCT owner_name,HEX(owner_name) FROM report_details WHERE group_name = ${fleet:sqlstring}",
+        "definition": "SELECT 'All' AS __text,'*' AS __value UNION ALL SELECT DISTINCT owner_name,HEX(owner_name) FROM report_details WHERE group_name = ${fleet:sqlstring}",
+        "datasource": {
+          "type": "mysql",
+          "uid": "${source}"
+        },
+        "refresh": 1,
+        "sort": 0,
+        "options": [],
+        "current": {},
+        "multi": false,
+        "includeAll": false
+      },
+      {
+        "type": "query",
+        "name": "kind",
+        "label": "Kind",
+        "query": "SELECT 'All' AS __text,'*' AS __value UNION ALL SELECT DISTINCT object_type,HEX(object_type) FROM report_details WHERE group_name = ${fleet:sqlstring}",
+        "definition": "SELECT 'All' AS __text,'*' AS __value UNION ALL SELECT DISTINCT object_type,HEX(object_type) FROM report_details WHERE group_name = ${fleet:sqlstring}",
+        "datasource": {
+          "type": "mysql",
+          "uid": "${source}"
+        },
+        "refresh": 1,
+        "sort": 0,
+        "options": [],
+        "current": {},
+        "multi": false,
+        "includeAll": false
+      },
+      {
+        "type": "query",
+        "name": "peer",
+        "label": "Peer",
+        "query": "SELECT 'All' AS __text,'*' AS __value UNION ALL SELECT DISTINCT peer,HEX(peer) FROM report_details WHERE group_name = ${fleet:sqlstring}",
+        "definition": "SELECT 'All' AS __text,'*' AS __value UNION ALL SELECT DISTINCT peer,HEX(peer) FROM report_details WHERE group_name = ${fleet:sqlstring}",
+        "datasource": {
+          "type": "mysql",
+          "uid": "${source}"
+        },
+        "refresh": 1,
+        "sort": 0,
+        "options": [],
+        "current": {},
+        "multi": false,
+        "includeAll": false
+      },
+      {
+        "type": "query",
+        "name": "object",
+        "label": "Object",
+        "query": "SELECT 'All' AS __text,'*' AS __value UNION ALL SELECT DISTINCT object_name,HEX(object_name) FROM report_details WHERE group_name = ${fleet:sqlstring}",
+        "definition": "SELECT 'All' AS __text,'*' AS __value UNION ALL SELECT DISTINCT object_name,HEX(object_name) FROM report_details WHERE group_name = ${fleet:sqlstring}",
+        "datasource": {
+          "type": "mysql",
+          "uid": "${source}"
+        },
+        "refresh": 1,
+        "sort": 0,
+        "options": [],
+        "current": {},
+        "multi": false,
+        "includeAll": false
+      }
+    ]
+  },
+  "links": [
+    {
+      "type": "dashboards",
+      "title": "Schema reports",
+      "tags": [
+        "oracle-schema"
+      ],
+      "asDropdown": true,
+      "includeVars": true,
+      "keepTime": true
+    }
+  ]
+}

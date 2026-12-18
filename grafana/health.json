@@ -1,0 +1,351 @@
+{
+  "uid": "oracle-schema-health",
+  "title": "Oracle schema · Collection health",
+  "tags": [
+    "oracle-schema"
+  ],
+  "schemaVersion": 39,
+  "version": 1,
+  "timezone": "utc",
+  "time": {
+    "from": "now-30d",
+    "to": "now"
+  },
+  "refresh": "15m",
+  "panels": [
+    {
+      "title": "Publication and freshness",
+      "description": "A failed attempt or a publication older than 26 hours marks results stale. All times are UTC.",
+      "type": "table",
+      "datasource": {
+        "type": "mysql",
+        "uid": "${source}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 24,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "mysql",
+            "uid": "${source}"
+          },
+          "rawSql": "SELECT IF(stale, 'STALE', 'CURRENT') AS Freshness, latest_status AS Attempt, published_run AS Published, published_at AS 'Published UTC', latest_run AS Latest, started_at AS 'Started UTC', error_message AS Error FROM report_status WHERE group_name = ${fleet:sqlstring}",
+          "format": "table",
+          "editorMode": "code",
+          "rawQuery": true
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false,
+          "enablePagination": false
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "cellOptions": {
+              "type": "auto"
+            },
+            "filterable": true
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Freshness"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "STALE": {
+                        "color": "red",
+                        "text": "STALE",
+                        "index": 0
+                      },
+                      "CURRENT": {
+                        "color": "green",
+                        "text": "CURRENT",
+                        "index": 1
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "id": 1
+    },
+    {
+      "title": "Latest attempt by database",
+      "description": "",
+      "type": "table",
+      "datasource": {
+        "type": "mysql",
+        "uid": "${source}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 4,
+        "w": 24,
+        "h": 9
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "mysql",
+            "uid": "${source}"
+          },
+          "rawSql": "SELECT peer AS Peer, status AS Status, started_at AS 'Started UTC', finished_at AS 'Ended UTC', duration_seconds AS Seconds, object_count AS Objects, error_message AS Error FROM report_health WHERE group_name = ${fleet:sqlstring} AND run_id=(SELECT latest_run FROM report_status WHERE group_name = ${fleet:sqlstring}) ORDER BY peer",
+          "format": "table",
+          "editorMode": "code",
+          "rawQuery": true
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "cellHeight": "md",
+        "footer": {
+          "show": false,
+          "enablePagination": true
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "cellOptions": {
+              "type": "auto"
+            },
+            "filterable": true
+          }
+        },
+        "overrides": []
+      },
+      "id": 2
+    },
+    {
+      "title": "Collection time by database",
+      "description": "",
+      "type": "timeseries",
+      "datasource": {
+        "type": "mysql",
+        "uid": "${source}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 13,
+        "w": 12,
+        "h": 9
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "mysql",
+            "uid": "${source}"
+          },
+          "rawSql": "SELECT run_started AS time, peer AS metric, duration_seconds AS value FROM report_health WHERE group_name = ${fleet:sqlstring} AND $__timeFilter(run_started) ORDER BY run_started",
+          "format": "time_series",
+          "editorMode": "code",
+          "rawQuery": true
+        }
+      ],
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 10,
+            "showPoints": "auto",
+            "drawStyle": "line"
+          }
+        },
+        "overrides": []
+      },
+      "id": 3
+    },
+    {
+      "title": "Metadata volume by database",
+      "description": "",
+      "type": "timeseries",
+      "datasource": {
+        "type": "mysql",
+        "uid": "${source}"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 13,
+        "w": 12,
+        "h": 9
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "mysql",
+            "uid": "${source}"
+          },
+          "rawSql": "SELECT run_started AS time, peer AS metric, object_count AS value FROM report_health WHERE group_name = ${fleet:sqlstring} AND status='SUCCESS' AND $__timeFilter(run_started) ORDER BY run_started",
+          "format": "time_series",
+          "editorMode": "code",
+          "rawQuery": true
+        }
+      ],
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 10,
+            "showPoints": "auto",
+            "drawStyle": "line"
+          }
+        },
+        "overrides": []
+      },
+      "id": 4
+    },
+    {
+      "title": "Failed and interrupted attempts",
+      "description": "",
+      "type": "table",
+      "datasource": {
+        "type": "mysql",
+        "uid": "${source}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 22,
+        "w": 24,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "mysql",
+            "uid": "${source}"
+          },
+          "rawSql": "SELECT run_id AS Run, run_started AS 'Started UTC', peer AS Peer, status AS Status, error_message AS Error FROM report_health WHERE group_name = ${fleet:sqlstring} AND run_status='FAILED' AND $__timeFilter(run_started) ORDER BY run_id DESC,peer LIMIT 1000",
+          "format": "table",
+          "editorMode": "code",
+          "rawQuery": true
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "cellHeight": "md",
+        "footer": {
+          "show": false,
+          "enablePagination": true
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "cellOptions": {
+              "type": "auto"
+            },
+            "filterable": true
+          }
+        },
+        "overrides": []
+      },
+      "id": 5
+    }
+  ],
+  "templating": {
+    "list": [
+      {
+        "type": "datasource",
+        "name": "source",
+        "label": "Report database",
+        "query": "mysql",
+        "refresh": 1,
+        "current": {},
+        "options": []
+      },
+      {
+        "type": "query",
+        "name": "fleet",
+        "label": "Peer group",
+        "query": "SELECT group_name FROM report_status ORDER BY group_name",
+        "definition": "SELECT group_name FROM report_status ORDER BY group_name",
+        "datasource": {
+          "type": "mysql",
+          "uid": "${source}"
+        },
+        "refresh": 1,
+        "sort": 0,
+        "options": [],
+        "current": {},
+        "multi": false,
+        "includeAll": false
+      }
+    ]
+  },
+  "links": [
+    {
+      "type": "dashboards",
+      "title": "Schema reports",
+      "tags": [
+        "oracle-schema"
+      ],
+      "asDropdown": true,
+      "includeVars": true,
+      "keepTime": true
+    }
+  ]
+}
