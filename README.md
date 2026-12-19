@@ -1,6 +1,20 @@
 # Oracle 19c Multi-DB Schema Comparison (`schema-diff`)
 
-A pure-Go (`CGO_ENABLED=0`, zero Oracle Instant Client) scheduled collector that extracts metadata from **40+ live Oracle 19c databases** via read-only `LOG` accounts, normalizes cross-fab schema aliases (e.g. `F12SAR`, `F17SAR`, `F18SAR`, `SAR` → `SAR`; `CIM` → `CIM`), precomputes N-way diffs into a deduplicated **MariaDB** report store, and ships a ready-to-import **Grafana 10/11+** convergence dashboard.
+A pure-Go (`CGO_ENABLED=0`, zero Oracle Instant Client) scheduled collector that extracts metadata from **40+ live Oracle 19c databases** via read-only `LOG` accounts, normalizes cross-fab schema aliases (e.g. `F12SAR`, `F17SAR`, `F18SAR`, `SAR` → `SAR`; `CIM` → `CIM`), precomputes N-way diffs into a deduplicated **MariaDB** report store, and ships both a ready-to-import **Grafana 10/11+** convergence dashboard and an embedded **Table-centric Tree Diff Web UI**.
+
+## GUI Previews
+
+### Grafana 10/11+ Convergence Dashboard (`grafana/oracle-schema-diff-dashboard.json`)
+
+Tracks overall & per-DB burndown convergence curves across scheduled runs, 9-type KPI breakdown, N-way panoramic diff matrix, per-DB repair worklist (with real `actual_owner`), and 40+ DB collector health:
+
+![Grafana 10/11+ Convergence Dashboard](docs/images/grafana-dashboard.jpg)
+
+### Interactive Table-Centric Tree Diff UI (`schema-diff serve`)
+
+Embedded read-only Web UI reading MariaDB (linked directly from Grafana tables via Data Links). Groups each table's Columns, Constraints, Partitions, Indexes, Triggers, Synonyms, and Privileges into a collapsible tree—identical items are collapsed by default while divergent items and PL/SQL unified diffs expand automatically:
+
+![Oracle 19c Schema Diff Tree UI](docs/images/tree-diff-ui.jpg)
 
 ## Supported Oracle 19c Object Categories (9 Types)
 
