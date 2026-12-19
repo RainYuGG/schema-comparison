@@ -74,6 +74,7 @@ function App() {
     setPeers(g.peers)
   }
   function reload() {
+    setGroups(undefined)
     bump((v) => v + 1)
   }
   useEffect(() => {
@@ -138,7 +139,7 @@ function App() {
       <div className="shell">
         <div className="top">
           <h1>資料庫結構比對</h1>
-          {group && (
+          {groups && group && (
             <div className="scope">
               <span>比較群組</span>
               <Select

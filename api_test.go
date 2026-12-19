@@ -86,6 +86,16 @@ func TestExplorerAPI(t *testing.T) {
 	if len(cols) != 32 || cols[0].Name != "ORDER_NO" {
 		t.Fatal(cols)
 	}
+	subset := query + "&peer=F17&peer=F12"
+	for _, id := range []string{roots[0].ID, table[0].ID, types[0].ID} {
+		selected := read("tree" + subset + "&parent=" + id + "&diff_only=true")
+		if len(selected) != 1 || selected[0].Changed != 1 || selected[0].Different != 1 {
+			t.Fatalf("wrong rollup %v", selected)
+		}
+	}
+	if tables := read("search" + subset + "&q=ORDERS"); len(tables) != 1 || tables[0].Changed != 1 {
+		t.Fatal(tables)
+	}
 	if !strings.Contains(get("objects/"+cols[1].ID+query, 200), "NUMBER") {
 		t.Fatal("matched definition missing")
 	}
@@ -122,8 +132,8 @@ func TestSnapshotTransitions(t *testing.T) {
 		add(Key{Owner: "APP", Name: "APP", Kind: "OWNER"}, Attributes{"PRESENT": "YES"})
 		if i < 2 {
 			add(Key{Owner: "APP", Table: "A.B", Kind: "TABLE", Name: "A.B"}, Attributes{"TEMPORARY": "N"})
-			for n := 0; n < 101; n++ {
-				add(Key{Owner: "APP", Table: "A.B", Kind: "COLUMN", Name: fmt.Sprintf("Mixed.%03d", n)}, Attributes{"DEFAULT": strings.Repeat("x", 4100)})
+			for n := 0; n < 2101; n++ {
+				add(Key{Owner: "APP", Table: "A.B", Kind: "COLUMN", Name: fmt.Sprintf("Mixed.%04d", n)}, Attributes{"DATA_TYPE": "NUMBER"})
 			}
 		}
 		if i != 3 {
@@ -156,14 +166,24 @@ func TestSnapshotTransitions(t *testing.T) {
 		return result
 	}
 	first := query("search?q=mIxEd.")
-	second := query("search?q=mIxEd.&cursor=100")
-	if first.Next != 100 || len(first.Nodes) != 100 || len(second.Nodes) != 1 || second.Nodes[0].Name != "Mixed.100" {
+	second := query("search?q=mIxEd.&cursor=2100&peer=one&peer=two")
+	if first.Next != 100 || len(first.Nodes) != 100 || len(second.Nodes) != 1 || second.Nodes[0].Name != "Mixed.2100" {
 		t.Fatal("incorrect page")
+	}
+	hit := second.Nodes[0]
+	for _, selection := range []string{"", "&peer=one&peer=two"} {
+		focus := query("tree?parent=" + hit.Path[2].ID + "&focus=" + hit.ID + selection)
+		if len(focus.Nodes) != 1 || focus.Nodes[0].Name != "Mixed.2100" {
+			t.Fatal("expected one direct hit", len(focus.Nodes))
+		}
 	}
 	if n := query("tree?diff_only=true").Nodes[0]; n.Changed != 2 || n.Missing != 2 || n.Different != 1 {
 		t.Fatal(n)
 	}
 	if n := query("tree?peer=three&peer=four").Nodes[0]; n.Changed != 1 || n.Total != 2 || n.Different != 0 {
+		t.Fatal(n)
+	}
+	if n := query("tree?parent=" + hit.Path[1].ID + "&peer=one&peer=two").Nodes; len(n) != 1 || n[0].Changed != 0 || n[0].Total != 2101 {
 		t.Fatal(n)
 	}
 	if n := query("search?q=Mixed&peer=three&peer=four").Nodes; len(n) != 0 {

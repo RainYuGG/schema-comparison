@@ -1,6 +1,6 @@
 # Oracle Schema 差異瀏覽器設計
 
-**狀態**　現有版本已提供收集、差異比對與 Grafana 報表。下述 Web UI、完整快照及 API 為下一階段設計。[實作計畫](../plans/2026-12-19-schema-comparison.md)
+**狀態**　Web UI、完整快照及 API 已完成本機整合驗證，正式部署前仍需兩站試跑。[實作計畫](../plans/2026-12-19-schema-comparison.md)
 
 ## 使用情境與架構
 

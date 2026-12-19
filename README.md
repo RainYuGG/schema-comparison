@@ -109,7 +109,7 @@ To roll back, stop the Web service, restore the earlier binary and keep the exis
 
 `GET /api/v1/groups` lists the latest publication, status and peers. For the remaining routes supply `group`, `run_id` and optionally repeated `peer` parameters. Omit peer to select the whole group. The server returns 409 when the publication changes.
 
-- `/api/v1/tree` returns children of an optional `parent` node ID.
+- `/api/v1/tree` returns children of an optional `parent` node ID. Use `focus` to retrieve one child by ID directly, including hits beyond the first page.
 - `/api/v1/search?q=ORDER_NO` returns matching names with ancestor paths.
 - `/api/v1/objects/{id}` returns full definitions, owners, membership and missing peers.
 

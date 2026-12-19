@@ -3,7 +3,7 @@ package main
 import (
 	"database/sql"
 	"errors"
-	"slices"
+
 	"strings"
 )
 
@@ -60,13 +60,13 @@ type page struct {
 
 const pageSize = 100
 
-func (s selection) list(parent, search string, diff bool, cursor int) (page, error) {
+func (s selection) list(parent, search, focus string, diff bool, cursor int) (page, error) {
 	result := page{Nodes: []node{}}
-	query := "SELECT " + nodeFields + " FROM explorer_nodes WHERE run_id=?"
+	where := "run_id=?"
 	args := []any{s.run}
 	var branch node
 	if search != "" {
-		query += " AND kind IN ('TABLE','COLUMN','INDEX') AND LOCATE(LOWER(?),LOWER(label))>0"
+		where += " AND kind IN ('TABLE','COLUMN','INDEX') AND LOCATE(LOWER(?),LOWER(label))>0"
 		args = append(args, search)
 	} else {
 		if parent != "" {
@@ -75,24 +75,34 @@ func (s selection) list(parent, search string, diff bool, cursor int) (page, err
 			if err != nil {
 				return result, err
 			}
+			if branch.Kind != "OWNER" && branch.Kind != "TABLE" && branch.Kind != "CATEGORY" {
+				return result, nil
+			}
 		}
-		query += " AND parent_id=?"
+		where += " AND parent_id=?"
 		args = append(args, parent)
 	}
+	if focus != "" {
+		where += " AND node_id=?"
+		args = append(args, focus)
+	}
 	if diff {
-		query += " AND changed>0"
+		where += " AND changed>0"
 	}
-	var patches map[string]*correction
+	query := "SELECT " + nodeFields + " FROM explorer_nodes WHERE " + where
 	if s.subset {
-		var err error
-		patches, err = s.adjustments(branch)
-		if err != nil {
-			return result, err
+		query, args = s.subsetQuery(branch, search, where, args)
+		if diff {
+			query += " HAVING selected_changes>0"
 		}
-	} else {
-		query += " ORDER BY (changed>0) DESC,label,node_id LIMIT 101 OFFSET ?"
-		args = append(args, cursor)
 	}
+	if s.subset {
+		query += " ORDER BY MAX(COALESCE(v.absent OR v.varied,0)) DESC,b.label,b.node_id"
+	} else {
+		query += " ORDER BY (changed>0) DESC,label,node_id"
+	}
+	query += " LIMIT 101 OFFSET ?"
+	args = append(args, cursor)
 	rows, err := s.tx.QueryContext(s.ctx, query, args...)
 	if err != nil {
 		return result, err
@@ -103,30 +113,10 @@ func (s selection) list(parent, search string, diff bool, cursor int) (page, err
 		if err != nil {
 			return result, err
 		}
-		if s.subset {
-			if !applySelection(&n, patches) || diff && n.Changed == 0 {
-				continue
-			}
-		}
 		result.Nodes = append(result.Nodes, n)
 	}
 	if err := rows.Err(); err != nil {
 		return result, err
-	}
-	if s.subset {
-		slices.SortFunc(result.Nodes, func(a, b node) int {
-			if (a.Changed > 0) != (b.Changed > 0) {
-				if a.Changed > 0 {
-					return -1
-				}
-				return 1
-			}
-			if a.Name != b.Name {
-				return strings.Compare(a.Name, b.Name)
-			}
-			return strings.Compare(a.ID, b.ID)
-		})
-		result.Nodes = result.Nodes[min(cursor, len(result.Nodes)):]
 	}
 	if len(result.Nodes) > pageSize {
 		result.Nodes = result.Nodes[:pageSize]
@@ -135,91 +125,62 @@ func (s selection) list(parent, search string, diff bool, cursor int) (page, err
 	return result, nil
 }
 
-// A matching object cannot become different when the selection shrinks.
-// Recompute only memberships of divergent objects and adjust ancestor totals.
-type correction struct {
-	stats
-	hidden, missing, different bool
-}
-
-func applySelection(n *node, updates map[string]*correction) bool {
-	if table := updates[n.tableParent()]; table != nil && table.hidden {
-		return false
-	}
-	if c := updates[n.ID]; c != nil {
-		if c.hidden {
-			return false
-		}
-		n.Total += c.Total
-		n.Changed += c.Changed
-		n.Different += c.Different
-		n.Missing += c.Missing
-		n.SelfMissing, n.SelfDifferent = c.missing, c.different
-	}
-	return n.Total > 0
-}
-
-func (s selection) adjustments(branch node) (map[string]*correction, error) {
-	// Only differences have explicit membership. A table with no remaining
-	// sites removes its whole subtree from the counts exactly once.
-	query := `SELECT n.node_id,n.owner_name,n.table_name,n.kind,n.label,n.self_missing,n.self_different,
- n.total,n.changed,n.missing,n.different, MIN(m.variant)=0,COUNT(DISTINCT NULLIF(m.variant,0)),MAX(m.variant)=0
- FROM explorer_members m JOIN explorer_nodes n ON m.run_id=n.run_id AND m.item=n.item
- WHERE m.run_id=? AND m.peer IN (?` + strings.Repeat(",?", len(s.peers)-1) + ")"
-	args := []any{s.run}
+// Only divergent objects have explicit membership. Compute their new flags
+// using the selected sites, then roll up visible objects under each candidate.
+// Grouping, ordering and pagination happen in MariaDB before returning rows.
+func (s selection) subsetQuery(branch node, search, where string, args []any) (string, []any) {
+	scope := "m.run_id=? AND m.peer IN (?" + strings.Repeat(",?", len(s.peers)-1) + ")"
+	args = append(args, s.run)
 	for _, peer := range s.peers {
 		args = append(args, peer)
 	}
 	if branch.Owner != "" {
-		query += " AND n.owner_name=?"
+		scope += " AND x.owner_name=?"
 		args = append(args, branch.Owner)
 	}
 	if branch.Table != "" {
-		query += " AND n.table_name=?"
+		scope += " AND x.table_name=?"
 		args = append(args, branch.Table)
 	}
-	query += ` GROUP BY n.node_id,n.owner_name,n.table_name,n.kind,n.label,n.self_missing,n.self_different,n.total,n.changed,n.missing,n.different
- ORDER BY (n.kind='TABLE') DESC`
-	rows, err := s.tx.QueryContext(s.ctx, query, args...)
-	if err != nil {
-		return nil, err
+	if search != "" {
+		// Include tables for suppression, and children of matching table names.
+		scope += " AND (x.kind='TABLE' OR LOCATE(LOWER(?),LOWER(x.label))>0 OR LOCATE(LOWER(?),LOWER(x.table_name))>0)"
+		args = append(args, search, search)
 	}
-	defer rows.Close()
-	updates := map[string]*correction{}
-	get := func(id string) *correction {
-		if updates[id] == nil {
-			updates[id] = &correction{}
-		}
-		return updates[id]
+	// Match each candidate to the concrete objects contributing to its counts.
+	relation := "x.owner_name=b.owner_name"
+	switch {
+	case search != "":
+		relation += " AND x.table_name=b.table_name AND b.kind='TABLE'"
+	case branch.Kind == "OWNER":
+		relation += " AND x.table_name=b.table_name AND (b.kind='TABLE' OR x.kind=b.label)"
+	case branch.Kind == "TABLE":
+		relation += " AND x.table_name=b.table_name AND x.kind=b.label"
+	case branch.Kind == "CATEGORY":
+		relation = "x.item=b.item"
 	}
-	for rows.Next() {
-		var n node
-		var missing, empty bool
-		var variants int
-		if err := rows.Scan(&n.ID, &n.Owner, &n.Table, &n.Kind, &n.Name, &n.SelfMissing, &n.SelfDifferent, &n.Total, &n.Changed, &n.Missing, &n.Different, &missing, &variants, &empty); err != nil {
-			return nil, err
-		}
-		if t := updates[n.tableParent()]; t != nil && t.hidden {
-			continue
-		}
-		c := get(n.ID)
-		c.hidden = empty && n.Kind != "OWNER"
-		c.missing, c.different = missing, variants > 1
-		adjust := func(a *correction) {
-			if c.hidden {
-				a.Total -= n.Total
-				a.Changed -= n.Changed
-				a.Missing -= n.Missing
-				a.Different -= n.Different
-			} else {
-				a.count(n.SelfMissing, n.SelfDifferent, -1)
-				a.count(missing, variants > 1, 1)
-			}
-		}
-		adjust(c)
-		for _, key := range ancestors(n.key()) {
-			adjust(get(nodeID(key)))
-		}
+	links := `SELECT b.node_id target,x.item,x.kind,x.owner_name,x.table_name,x.run_id
+ FROM candidates b JOIN explorer_nodes x ON x.run_id=b.run_id AND x.item IS NOT NULL AND ` + relation
+	if search != "" {
+		// A matching column/index contributes only itself. Union its direct
+		// identity to avoid joining every matching leaf to all its siblings.
+		links += ` UNION ALL SELECT node_id,item,kind,owner_name,table_name,run_id FROM candidates WHERE kind<>'TABLE'`
 	}
-	return updates, rows.Err()
+	query := `WITH candidates AS (SELECT * FROM explorer_nodes WHERE ` + where + `),
+ votes AS (
+  SELECT m.item, MIN(m.variant)=0 absent, COUNT(DISTINCT NULLIF(m.variant,0))>1 varied, MAX(m.variant)=0 hidden
+  FROM explorer_members m JOIN explorer_nodes x ON x.run_id=m.run_id AND x.item=m.item
+  WHERE ` + scope + ` GROUP BY m.item
+ ), links AS (` + links + `)
+ SELECT b.node_id,b.owner_name,b.table_name,b.kind,b.label,b.qualifier,COALESCE(b.item,0),
+  MAX(IF(x.item=b.item,COALESCE(v.absent,0),0)),MAX(IF(x.item=b.item,COALESCE(v.varied,0),0)),
+  COUNT(*) total, SUM(COALESCE(v.absent OR v.varied,0)) selected_changes,
+  SUM(COALESCE(v.absent,0)),SUM(COALESCE(v.varied,0))
+ FROM candidates b JOIN links x ON x.target=b.node_id
+ LEFT JOIN votes v ON v.item=x.item
+ LEFT JOIN explorer_nodes t ON t.run_id=x.run_id AND t.owner_name=x.owner_name AND t.table_name=x.table_name AND t.kind='TABLE'
+ LEFT JOIN votes parent ON parent.item=t.item
+ WHERE (x.kind='OWNER' OR COALESCE(v.hidden,0)=0) AND COALESCE(parent.hidden,0)=0
+ GROUP BY b.node_id,b.owner_name,b.table_name,b.kind,b.label,b.qualifier,b.item`
+	return query, args
 }

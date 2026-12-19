@@ -139,7 +139,7 @@ func apiRead(ctx context.Context, db *sql.DB, r *http.Request, route string) (an
 			return nil, badQuery
 		}
 	}
-	return s.list(q.Get("parent"), search, q.Get("diff_only") == "true", cursor)
+	return s.list(q.Get("parent"), search, q.Get("focus"), q.Get("diff_only") == "true", cursor)
 }
 
 func loadGroups(ctx context.Context, tx *sql.Tx) ([]groupInfo, error) {

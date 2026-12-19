@@ -79,7 +79,11 @@ export function Explorer({
     if (!cursor && cache.current.has(id)) return Promise.resolve(cache.current.get(id)!)
     const promise = read<Page>('tree', { parent: id, cursor: String(cursor) })
       .then((p) => {
-        if (cursor) p.nodes = [...(cache.current.get(id)?.nodes || []), ...p.nodes]
+        if (cursor) {
+          const all = [...(cache.current.get(id)?.nodes || []), ...p.nodes]
+          // A search hit can already be pinned ahead of its normal page.
+          p.nodes = [...new Map(all.map((n) => [n.id, n])).values()]
+        }
         cache.current.set(id, p)
         setPages((prev) => ({ ...prev, [id]: p }))
         return p
@@ -98,7 +102,7 @@ export function Explorer({
         .then((d) => setDetails((prev) => ({ ...prev, [n.id]: d })))
         .catch(fail)
   }
-  async function navigate(n: Item, auto = false) {
+  async function navigate(n: Item) {
     const seq = ++navigation.current
     inspect(n)
     if (!branch(n)) {
@@ -114,17 +118,13 @@ export function Explorer({
       expand(...cats.map((c) => c.id))
       await Promise.all(cats.map((c) => load(c.id)))
     }
-    if (auto && !n.selfMissing && !n.selfDifferent && changed[0] && seq === navigation.current)
-      await navigate(changed[0], true)
   }
   async function init() {
     const root = await load('')
     if (navigation.current) return
     const changed = root.nodes.filter((n) => n.changed)
     expand(...changed.map((n) => n.id))
-    if (changed[0]) navigate(changed[0], true).catch(fail)
-    else if (root.nodes[0]) inspect(root.nodes[0])
-    for (const n of changed.slice(1)) load(n.id).catch(fail)
+    for (const n of changed) load(n.id).catch(fail)
   }
   useEffect(() => {
     init().catch(fail)
@@ -154,7 +154,18 @@ export function Explorer({
       let parent = ''
       for (const target of [...n.path, n]) {
         let p = await load(parent)
-        while (p.next && !p.nodes.some((v) => v.id === target.id)) p = await load(parent, p.next)
+        if (!p.nodes.some((v) => v.id === target.id)) {
+          const hit = await read<Page>('tree', { parent, focus: target.id })
+          if (seq !== navigation.current) return
+          if (!hit.nodes.length) throw Error('找不到這個物件，請重新整理。')
+          const key = parent
+          p = cache.current.get(key) || p
+          if (!p.nodes.some((v) => v.id === target.id)) {
+            p = { ...p, nodes: [...hit.nodes, ...p.nodes] }
+            cache.current.set(key, p)
+            setPages((prev) => ({ ...prev, [key]: p }))
+          }
+        }
         if (seq !== navigation.current) return
         const hit = p.nodes.find((v) => v.id === target.id)
         if (hit && !hit.changed && parent) ids.push('same' + parent)
@@ -366,13 +377,49 @@ export function Explorer({
               onPick={(n) => locate(n).catch(fail)}
             />
           ) : (
-            <Empty
-              description={
-                root && !root.some((r) => r.changed)
-                  ? '所選資料庫的結構一致'
-                  : '從左側選擇物件以查看定義'
-              }
-            />
+            <section className="overview">
+              <div className="eyebrow">
+                {group.name}　/　{peers.length} 台資料庫
+              </div>
+              <h2>結構差異總覽</h2>
+              {!root ? (
+                !error && <Spin />
+              ) : (
+                <>
+                  <p className="summary">從左側展開資料表，或選擇下方的 Schema 查看差異。</p>
+                  <div className="overview-head">
+                    <span>Schema</span>
+                    <span>缺少</span>
+                    <span>定義不同</span>
+                    <span>差異總數</span>
+                  </div>
+                  {root
+                    .filter((n) => !diff || n.changed)
+                    .map((n) => (
+                      <button
+                        className="overview-row"
+                        key={n.id}
+                        onClick={() => navigate(n).catch(fail)}
+                      >
+                        <strong>
+                          <DatabaseOutlined /> {n.name}
+                        </strong>
+                        <span className={n.missing ? 'red' : ''}>{n.missing}</span>
+                        <span className={n.different ? 'warn' : ''}>{n.different}</span>
+                        <b>{n.changed || '全部相同'}</b>
+                      </button>
+                    ))}
+                  {!root.some((r) => r.changed) ? (
+                    <Empty description="所選資料庫的結構一致" />
+                  ) : (
+                    <p className="summary">同一物件即使同時缺少且定義不同，差異總數也只計一次。</p>
+                  )}
+                  {pages[''].next && (
+                    <Button onClick={() => load('', pages[''].next).catch(fail)}>載入更多 Schema</Button>
+                  )}
+                </>
+              )}
+            </section>
           )}
         </main>
       </div>

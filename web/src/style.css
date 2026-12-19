@@ -534,3 +534,44 @@ pre {
     height: 55px;
   }
 }
+.overview h2 {
+  font-size: 22px;
+}
+.overview-head,
+.overview-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.6fr) repeat(3, 1fr);
+  width: 100%;
+  text-align: right;
+  padding: 14px 12px;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  align-items: center;
+  gap: 4px;
+}
+.overview-head {
+  font-size: 13px;
+  margin-top: 22px;
+  background: #f2f6fa;
+  color: var(--muted);
+}
+.overview-head span:first-child,
+.overview-row strong {
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.overview-row {
+  color: #254359;
+  background: white;
+}
+.overview-row:hover {
+  background: #f5faf9;
+}
+.overview-row > span {
+  padding: 3px 7px;
+  justify-self: end;
+  border-radius: 5px;
+}
+.overview-row b {
+  color: var(--accent);
+}
