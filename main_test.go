@@ -69,9 +69,13 @@ func TestDashboardQueries(t *testing.T) {
 		t.Fatal("expected three dashboards", files, err)
 	}
 	for _, file := range files {
+		type panel struct {
+			Targets []struct{ RawSQL string }
+			Panels  []panel
+		}
 		var dashboard struct {
 			UID        string
-			Panels     []struct{ Targets []struct{ RawSQL string } }
+			Panels     []panel
 			Templating struct {
 				List []struct{ Type, Query string }
 			}
@@ -87,7 +91,10 @@ func TestDashboardQueries(t *testing.T) {
 			t.Fatal(file)
 		}
 		var queries []string
-		for _, p := range dashboard.Panels {
+		pending := dashboard.Panels
+		for len(pending) > 0 {
+			p := pending[0]
+			pending = append(pending[1:], p.Panels...)
 			for _, q := range p.Targets {
 				queries = append(queries, q.RawSQL)
 			}

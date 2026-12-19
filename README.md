@@ -77,17 +77,30 @@ Install the binary and [nightly wrapper](deploy/compare-nightly) under `/opt/sch
 ```
 
 ## Grafana
-The [dashboard preview](docs/grafana-differences.png) shows two disposable Oracle fixtures using the sample group name. It includes a grant missing from DB02 and a column precision of 10 on DB01 and 12 on DB02.
 
-Add the built-in MySQL data source using the view-only account, the report database, and session timezone `+00:00`. Import the three JSON files from [grafana](grafana/) and select the data source in the dashboard. Times are UTC. Tested with Grafana 11.4.
+### 差異報表怎麼看
+
+下圖使用四台範例 DB 的模擬資料。先看上方的比對時間，如果標示「過期」，請到 Collection health 確認最近一次收集狀態。
+
+![Grafana 差異報表範例](docs/grafana-differences.png)
+
+- **定義不同**　同一個屬性依實際值分組。例如 `SAR.ORDERS.ID` 在 F17 的精度是 12，另外三台都是 10。台數只表示分布，正確值仍由使用者判斷。
+- **缺少物件**　直接列出缺少該物件的 DB。例如 F17 缺少索引 `IDX_ORDERS_DATE`，DB03 缺少同義詞 `S_PRODUCT`。
+- **篩選**　先選 Schema，再選物件名稱。保留資料庫「全部」可查看各站的值。選單一 DB 只會顯示該站在群組差異中的實際值與缺項，上方已比對資料庫數仍是整組台數。
+- **進階明細**　展開最下方的區塊可查看完整 JSON。若名稱或資料庫清單太長，點選儲存格檢視完整內容。
+
+### Setup
+
+
+Add the built-in MySQL data source using the view-only account, the report database, and session timezone `+00:00`. Import the three JSON files from [grafana](grafana/) and select the data source in the dashboard. The differences dashboard shows Taipei time for the last publication and uses MariaDB 10.6+ for `JSON_TABLE`. The other dashboards use UTC. Tested with Grafana 11.4.
 
 | Dashboard | What to look for |
 | --- | --- |
 | Overview | Published vs latest attempt, matched/missing/different counts, historical trends and totals by peer, owner and type |
-| Differences | Filter by group, peer, owner, object and type. Zero in the matrix indicates absence. Equal numbers in the same row share a definition. Inspect the variant detail for full expressions. |
+| Oracle Schema 差異比對 | Filter by group, peer, owner, object and type. Compare actual values, see missing objects and expand full definitions. |
 | Collection health | Peer failures, error codes, durations, object volume and failed runs |
 
-The matrix limits results to 10,000 memberships and the details panel to 2,000 variants. Narrow the filters on large reports. Use the views directly for unbounded analysis.
+Each differences table displays up to 2,000 rows. An object missing on some peers with different definitions on others can appear in both tables. Narrow the filters on large reports. Use the views directly for unbounded analysis.
 
 ## Comparison rules
 

@@ -1,6 +1,6 @@
 {
   "uid": "oracle-schema-differences",
-  "title": "Oracle schema · Differences",
+  "title": "Oracle Schema 差異比對",
   "tags": [
     "oracle-schema"
   ],
@@ -14,9 +14,9 @@
   "refresh": "15m",
   "panels": [
     {
-      "title": "Publication and freshness",
-      "description": "A failed attempt or a publication older than 26 hours marks results stale. All times are UTC.",
-      "type": "table",
+      "title": "上次完整比對（台北時間）",
+      "description": "收集失敗或距離上次成功超過 26 小時，仍顯示上次完整結果。",
+      "type": "stat",
       "datasource": {
         "type": "mysql",
         "uid": "${source}"
@@ -24,7 +24,7 @@
       "gridPos": {
         "x": 0,
         "y": 0,
-        "w": 24,
+        "w": 8,
         "h": 4
       },
       "targets": [
@@ -34,72 +34,216 @@
             "type": "mysql",
             "uid": "${source}"
           },
-          "rawSql": "SELECT IF(stale, 'STALE', 'CURRENT') AS Freshness, latest_status AS Attempt, published_run AS Published, published_at AS 'Published UTC', latest_run AS Latest, started_at AS 'Started UTC', error_message AS Error FROM report_status WHERE group_name = ${fleet:sqlstring}",
+          "rawSql": "SELECT CASE WHEN published_run IS NULL THEN '尚無報表' ELSE CONCAT(IF(stale, '過期  ·  ', ''),DATE_FORMAT(published_at + INTERVAL 8 HOUR,'%m/%d %H:%i')) END AS stamp FROM report_status WHERE group_name = ${fleet:sqlstring}",
           "format": "table",
           "editorMode": "code",
           "rawQuery": true
         }
       ],
       "options": {
-        "showHeader": true,
-        "cellHeight": "sm",
-        "footer": {
-          "show": false,
-          "enablePagination": false
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "/.*/",
+          "values": false
+        },
+        "text": {
+          "valueSize": 30
         }
       },
       "fieldConfig": {
         "defaults": {
-          "custom": {
-            "align": "auto",
-            "cellOptions": {
-              "type": "auto"
-            },
-            "filterable": true
-          }
-        },
-        "overrides": [
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Freshness"
-            },
-            "properties": [
-              {
-                "id": "mappings",
-                "value": [
-                  {
-                    "type": "value",
-                    "options": {
-                      "STALE": {
-                        "color": "red",
-                        "text": "STALE",
-                        "index": 0
-                      },
-                      "CURRENT": {
-                        "color": "green",
-                        "text": "CURRENT",
-                        "index": 1
-                      }
-                    }
-                  }
-                ]
-              },
-              {
-                "id": "custom.cellOptions",
-                "value": {
-                  "type": "color-background"
+          "unit": "none",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "green"
+          },
+          "mappings": [
+            {
+              "type": "regex",
+              "options": {
+                "pattern": "^(過期|尚無).*",
+                "result": {
+                  "color": "red",
+                  "index": 0
                 }
               }
-            ]
-          }
-        ]
+            }
+          ]
+        },
+        "overrides": []
       },
       "id": 1
     },
     {
-      "title": "Peer matrix · 0 means missing",
-      "description": "Numbers identify matching definitions within each row. Empty cells can be suppressed children. Narrow the filters for results above 10,000 memberships.",
+      "title": "已比對資料庫",
+      "description": "此群組上次成功收集的資料庫總數，不受下方篩選影響。",
+      "type": "stat",
+      "datasource": {
+        "type": "mysql",
+        "uid": "${source}"
+      },
+      "gridPos": {
+        "x": 8,
+        "y": 0,
+        "w": 4,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "mysql",
+            "uid": "${source}"
+          },
+          "rawSql": "SELECT COUNT(*) FROM report_health WHERE group_name = ${fleet:sqlstring} AND run_id=(SELECT published_run FROM report_status WHERE group_name = ${fleet:sqlstring})",
+          "format": "table",
+          "editorMode": "code",
+          "rawQuery": true
+        }
+      ],
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "text": {
+          "valueSize": 30
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "blue"
+          }
+        },
+        "overrides": []
+      },
+      "id": 2
+    },
+    {
+      "title": "定義不同的物件",
+      "description": "至少一個屬性有不同值。同一物件只計一次。",
+      "type": "stat",
+      "datasource": {
+        "type": "mysql",
+        "uid": "${source}"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 6,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "mysql",
+            "uid": "${source}"
+          },
+          "rawSql": "SELECT COUNT(DISTINCT item) FROM report_details WHERE group_name = ${fleet:sqlstring} AND (${owner:sqlstring}='*' OR HEX(owner_name)=${owner:sqlstring}) AND (${kind:sqlstring}='*' OR HEX(object_type)=${kind:sqlstring}) AND (${peer:sqlstring}='*' OR HEX(peer)=${peer:sqlstring}) AND (${object:sqlstring}='*' OR HEX(object_name)=${object:sqlstring}) AND changed_attributes<>'' AND is_missing=0",
+          "format": "table",
+          "editorMode": "code",
+          "rawQuery": true
+        }
+      ],
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "text": {
+          "valueSize": 30
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "yellow"
+          }
+        },
+        "overrides": []
+      },
+      "id": 3
+    },
+    {
+      "title": "缺少的物件",
+      "description": "所選資料庫中，至少有一台缺少的物件數。",
+      "type": "stat",
+      "datasource": {
+        "type": "mysql",
+        "uid": "${source}"
+      },
+      "gridPos": {
+        "x": 18,
+        "y": 0,
+        "w": 6,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "mysql",
+            "uid": "${source}"
+          },
+          "rawSql": "SELECT COUNT(DISTINCT item) FROM report_details WHERE group_name = ${fleet:sqlstring} AND (${owner:sqlstring}='*' OR HEX(owner_name)=${owner:sqlstring}) AND (${kind:sqlstring}='*' OR HEX(object_type)=${kind:sqlstring}) AND (${peer:sqlstring}='*' OR HEX(peer)=${peer:sqlstring}) AND (${object:sqlstring}='*' OR HEX(object_name)=${object:sqlstring}) AND is_missing=1",
+          "format": "table",
+          "editorMode": "code",
+          "rawQuery": true
+        }
+      ],
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "text": {
+          "valueSize": 30
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "red"
+          }
+        },
+        "overrides": []
+      },
+      "id": 4
+    },
+    {
+      "title": "定義不同  ·  依實際值分組",
+      "description": "按物件與屬性分組。台數多不代表定義正確。點選儲存格檢視完整內容。最多顯示 2,000 行，請用上方條件縮小範圍。",
       "type": "table",
       "datasource": {
         "type": "mysql",
@@ -118,67 +262,7 @@
             "type": "mysql",
             "uid": "${source}"
           },
-          "rawSql": "SELECT CONCAT(item,' · ',IF(object_type='OWNER','',CONCAT(owner_name,'.')),IF(table_name='' OR table_name=object_name,'',CONCAT(table_name,'.')),object_name,' [',object_type,']') AS ObjectKey, peer AS Peer, variant AS Variant FROM report_details WHERE group_name = ${fleet:sqlstring} AND (${owner:sqlstring}='*' OR HEX(owner_name)=${owner:sqlstring}) AND (${kind:sqlstring}='*' OR HEX(object_type)=${kind:sqlstring}) AND (${peer:sqlstring}='*' OR HEX(peer)=${peer:sqlstring}) AND (${object:sqlstring}='*' OR HEX(object_name)=${object:sqlstring}) ORDER BY item, peer LIMIT 10000",
-          "format": "table",
-          "editorMode": "code",
-          "rawQuery": true
-        }
-      ],
-      "options": {
-        "showHeader": true,
-        "cellHeight": "md",
-        "footer": {
-          "show": false,
-          "enablePagination": true
-        }
-      },
-      "fieldConfig": {
-        "defaults": {
-          "custom": {
-            "align": "auto",
-            "cellOptions": {
-              "type": "auto"
-            },
-            "filterable": true
-          }
-        },
-        "overrides": []
-      },
-      "transformations": [
-        {
-          "id": "groupingToMatrix",
-          "options": {
-            "columnField": "Peer",
-            "rowField": "ObjectKey",
-            "valueField": "Variant",
-            "emptyValue": "null"
-          }
-        }
-      ],
-      "id": 2
-    },
-    {
-      "title": "Definitions by variant",
-      "description": "Expand Definition for the full JSON. Filter by object for groups with over 2,000 variants. A missing object can also have multiple present variants.",
-      "type": "table",
-      "datasource": {
-        "type": "mysql",
-        "uid": "${source}"
-      },
-      "gridPos": {
-        "x": 0,
-        "y": 14,
-        "w": 24,
-        "h": 14
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "mysql",
-            "uid": "${source}"
-          },
-          "rawSql": "SELECT item AS ID, owner_name AS Owner, table_name AS Parent, object_type AS Type, object_name AS ObjectName, diff_status AS Status, changed_attributes AS Changed, CASE WHEN variant=0 THEN 'Absent' WHEN changed_attributes<>'' AND INSTR(changed_attributes, ',')=0 THEN JSON_UNQUOTE(JSON_EXTRACT(MAX(definition), CONCAT('$.\"',changed_attributes,'\"'))) ELSE NULL END AS Value, variant AS Variant, GROUP_CONCAT(peer ORDER BY peer SEPARATOR ', ') AS Peers, MAX(definition) AS Definition, qualifier AS Qualifier FROM report_details WHERE group_name = ${fleet:sqlstring} AND (${owner:sqlstring}='*' OR HEX(owner_name)=${owner:sqlstring}) AND (${kind:sqlstring}='*' OR HEX(object_type)=${kind:sqlstring}) AND (${peer:sqlstring}='*' OR HEX(peer)=${peer:sqlstring}) AND (${object:sqlstring}='*' OR HEX(object_name)=${object:sqlstring}) GROUP BY item,owner_name,table_name,object_type,object_name,qualifier,diff_status,changed_attributes,variant ORDER BY item,variant LIMIT 2000",
+          "rawSql": "WITH defs AS (\n SELECT item,owner_name,object_type,CASE WHEN object_type='GRANT' THEN CONCAT(object_name,' · ', JSON_UNQUOTE(JSON_EXTRACT(qualifier,'$[3]')), ' → ', JSON_UNQUOTE(JSON_EXTRACT(qualifier,'$[2]'))) WHEN table_name<>'' AND object_type IN ('COLUMN','INDEX','CONSTRAINT') THEN CONCAT(table_name,'.',object_name) ELSE object_name END AS label,changed_attributes,variant,MAX(definition) AS body,COUNT(*) AS n,GROUP_CONCAT(peer ORDER BY peer SEPARATOR ', ') AS peers\n FROM report_details WHERE group_name = ${fleet:sqlstring} AND (${owner:sqlstring}='*' OR HEX(owner_name)=${owner:sqlstring}) AND (${kind:sqlstring}='*' OR HEX(object_type)=${kind:sqlstring}) AND (${peer:sqlstring}='*' OR HEX(peer)=${peer:sqlstring}) AND (${object:sqlstring}='*' OR HEX(object_name)=${object:sqlstring}) AND is_missing=0 AND changed_attributes<>''\n GROUP BY item,owner_name,object_type,table_name,object_name,qualifier,changed_attributes,variant\n), vals AS (\n SELECT defs.*,attr,JSON_UNQUOTE(JSON_EXTRACT(body,CONCAT('$.\"',attr,'\"'))) AS val\n FROM defs JOIN JSON_TABLE(CONCAT('[\"',REPLACE(changed_attributes,', ','\",\"'),'\"]'),'$[*]' COLUMNS(attr VARCHAR(128) PATH '$')) fields ON TRUE\n)\nSELECT owner_name AS 'Schema',label AS '物件名稱', object_type AS '類型',\n CASE attr WHEN 'PRECISION' THEN '數字精度' WHEN 'LENGTH' THEN '長度' WHEN 'NULLABLE' THEN '允許空值' WHEN 'DATA_TYPE' THEN '資料型別' WHEN 'DEFAULT' THEN '預設值' WHEN 'CONDITION' THEN '檢查條件' ELSE attr END AS '差異項目',\n CASE WHEN attr='NULLABLE' AND val IN ('Y','N') THEN IF(val='Y','允許 NULL','禁止 NULL') ELSE COALESCE(val,'（未設定）') END AS '實際值',\n SUM(n) AS '台數',GROUP_CONCAT(peers ORDER BY peers SEPARATOR ', ') AS '資料庫'\nFROM vals GROUP BY item,owner_name,label,object_type,attr,SHA2(JSON_ARRAY(val),256),val\nORDER BY owner_name,label,item,attr,SUM(n) DESC, MIN(variant) LIMIT 2000",
           "format": "table",
           "editorMode": "code",
           "rawQuery": true
@@ -199,116 +283,15 @@
             "cellOptions": {
               "type": "auto"
             },
-            "filterable": true
+            "filterable": true,
+            "inspect": true
           }
         },
         "overrides": [
           {
             "matcher": {
               "id": "byName",
-              "options": "Definition"
-            },
-            "properties": [
-              {
-                "id": "custom.width",
-                "value": 450
-              },
-              {
-                "id": "custom.cellOptions",
-                "value": {
-                  "type": "json-view"
-                }
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "ID"
-            },
-            "properties": [
-              {
-                "id": "custom.width",
-                "value": 66
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Type"
-            },
-            "properties": [
-              {
-                "id": "custom.width",
-                "value": 105
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Variant"
-            },
-            "properties": [
-              {
-                "id": "custom.width",
-                "value": 90
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Value"
-            },
-            "properties": [
-              {
-                "id": "custom.width",
-                "value": 125
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Status"
-            },
-            "properties": [
-              {
-                "id": "custom.width",
-                "value": 115
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Peers"
-            },
-            "properties": [
-              {
-                "id": "custom.width",
-                "value": 128
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Owner"
-            },
-            "properties": [
-              {
-                "id": "custom.width",
-                "value": 116
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Parent"
+              "options": "Schema"
             },
             "properties": [
               {
@@ -320,19 +303,89 @@
           {
             "matcher": {
               "id": "byName",
-              "options": "Changed"
+              "options": "台數"
             },
             "properties": [
               {
                 "id": "custom.width",
-                "value": 140
+                "value": 102
               }
             ]
           },
           {
             "matcher": {
               "id": "byName",
-              "options": "ObjectName"
+              "options": "實際值"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 230
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "yellow"
+                }
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "差異項目"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 160
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "物件名稱"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 270
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "資料庫"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "light-blue"
+                }
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "類型"
             },
             "properties": [
               {
@@ -343,7 +396,234 @@
           }
         ]
       },
-      "id": 3
+      "id": 5
+    },
+    {
+      "title": "缺少物件  ·  依資料庫列出缺項",
+      "description": "例如少了整張表，只列該表，不逐一列出其欄位。最多顯示 2,000 行。",
+      "type": "table",
+      "datasource": {
+        "type": "mysql",
+        "uid": "${source}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 14,
+        "w": 24,
+        "h": 7
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "mysql",
+            "uid": "${source}"
+          },
+          "rawSql": "SELECT owner_name AS 'Schema',CASE WHEN object_type='GRANT' THEN CONCAT(object_name,' · ', JSON_UNQUOTE(JSON_EXTRACT(qualifier,'$[3]')), ' → ', JSON_UNQUOTE(JSON_EXTRACT(qualifier,'$[2]'))) WHEN table_name<>'' AND object_type IN ('COLUMN','INDEX','CONSTRAINT') THEN CONCAT(table_name,'.',object_name) ELSE object_name END AS '物件名稱',object_type AS '類型',COUNT(*) AS '缺少台數',GROUP_CONCAT(peer ORDER BY peer SEPARATOR ', ') AS '缺少的資料庫' FROM report_details WHERE group_name = ${fleet:sqlstring} AND (${owner:sqlstring}='*' OR HEX(owner_name)=${owner:sqlstring}) AND (${kind:sqlstring}='*' OR HEX(object_type)=${kind:sqlstring}) AND (${peer:sqlstring}='*' OR HEX(peer)=${peer:sqlstring}) AND (${object:sqlstring}='*' OR HEX(object_name)=${object:sqlstring}) AND is_missing=1 GROUP BY item,owner_name,object_type,table_name,object_name,qualifier ORDER BY COUNT(*) DESC,owner_name,object_name,item LIMIT 2000",
+          "format": "table",
+          "editorMode": "code",
+          "rawQuery": true
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false,
+          "enablePagination": true
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "cellOptions": {
+              "type": "auto"
+            },
+            "filterable": true,
+            "inspect": true
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Schema"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 118
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "物件名稱"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 360
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "缺少台數"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 150
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "缺少的資料庫"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "light-red"
+                }
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "類型"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 170
+              }
+            ]
+          }
+        ]
+      },
+      "id": 6
+    },
+    {
+      "id": 8,
+      "type": "row",
+      "title": "進階明細  ·  展開查看完整定義與授權資訊",
+      "collapsed": true,
+      "gridPos": {
+        "x": 0,
+        "y": 21,
+        "w": 24,
+        "h": 1
+      },
+      "panels": [
+        {
+          "title": "完整定義",
+          "description": "點選 JSON 儲存格開啟詳細內容。",
+          "type": "table",
+          "datasource": {
+            "type": "mysql",
+            "uid": "${source}"
+          },
+          "gridPos": {
+            "x": 0,
+            "y": 22,
+            "w": 24,
+            "h": 12
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "mysql",
+                "uid": "${source}"
+              },
+              "rawSql": "SELECT owner_name AS 'Schema',CASE WHEN object_type='GRANT' THEN CONCAT(object_name,' · ', JSON_UNQUOTE(JSON_EXTRACT(qualifier,'$[3]')), ' → ', JSON_UNQUOTE(JSON_EXTRACT(qualifier,'$[2]'))) WHEN table_name<>'' AND object_type IN ('COLUMN','INDEX','CONSTRAINT') THEN CONCAT(table_name,'.',object_name) ELSE object_name END AS '物件名稱',object_type AS '類型',GROUP_CONCAT(peer ORDER BY peer SEPARATOR ', ') AS '資料庫', MAX(definition) AS '定義 JSON',qualifier AS '識別資訊' FROM report_details WHERE group_name = ${fleet:sqlstring} AND (${owner:sqlstring}='*' OR HEX(owner_name)=${owner:sqlstring}) AND (${kind:sqlstring}='*' OR HEX(object_type)=${kind:sqlstring}) AND (${peer:sqlstring}='*' OR HEX(peer)=${peer:sqlstring}) AND (${object:sqlstring}='*' OR HEX(object_name)=${object:sqlstring}) AND is_missing=0 GROUP BY item,owner_name,object_type,table_name,object_name,qualifier,variant ORDER BY owner_name,object_name,item,variant LIMIT 2000",
+              "format": "table",
+              "editorMode": "code",
+              "rawQuery": true
+            }
+          ],
+          "options": {
+            "showHeader": true,
+            "cellHeight": "sm",
+            "footer": {
+              "show": false,
+              "enablePagination": true
+            }
+          },
+          "fieldConfig": {
+            "defaults": {
+              "custom": {
+                "align": "auto",
+                "cellOptions": {
+                  "type": "auto"
+                },
+                "filterable": true,
+                "inspect": true
+              }
+            },
+            "overrides": [
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Schema"
+                },
+                "properties": [
+                  {
+                    "id": "custom.width",
+                    "value": 110
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "類型"
+                },
+                "properties": [
+                  {
+                    "id": "custom.width",
+                    "value": 140
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "定義 JSON"
+                },
+                "properties": [
+                  {
+                    "id": "custom.cellOptions",
+                    "value": {
+                      "type": "json-view"
+                    }
+                  },
+                  {
+                    "id": "custom.width",
+                    "value": 470
+                  }
+                ]
+              }
+            ]
+          },
+          "id": 7
+        }
+      ]
     }
   ],
   "templating": {
@@ -351,7 +631,7 @@
       {
         "type": "datasource",
         "name": "source",
-        "label": "Report database",
+        "label": "資料來源",
         "query": "mysql",
         "refresh": 1,
         "current": {},
@@ -360,7 +640,7 @@
       {
         "type": "query",
         "name": "fleet",
-        "label": "Peer group",
+        "label": "比較群組",
         "query": "SELECT group_name FROM report_status ORDER BY group_name",
         "definition": "SELECT group_name FROM report_status ORDER BY group_name",
         "datasource": {
@@ -377,9 +657,9 @@
       {
         "type": "query",
         "name": "owner",
-        "label": "Owner",
-        "query": "SELECT 'All' AS __text,'*' AS __value UNION ALL SELECT DISTINCT owner_name,HEX(owner_name) FROM report_details WHERE group_name = ${fleet:sqlstring}",
-        "definition": "SELECT 'All' AS __text,'*' AS __value UNION ALL SELECT DISTINCT owner_name,HEX(owner_name) FROM report_details WHERE group_name = ${fleet:sqlstring}",
+        "label": "Schema",
+        "query": "SELECT '全部' AS __text,'*' AS __value UNION ALL SELECT DISTINCT owner_name,HEX(owner_name) FROM report_details WHERE group_name = ${fleet:sqlstring}",
+        "definition": "SELECT '全部' AS __text,'*' AS __value UNION ALL SELECT DISTINCT owner_name,HEX(owner_name) FROM report_details WHERE group_name = ${fleet:sqlstring}",
         "datasource": {
           "type": "mysql",
           "uid": "${source}"
@@ -394,9 +674,9 @@
       {
         "type": "query",
         "name": "kind",
-        "label": "Kind",
-        "query": "SELECT 'All' AS __text,'*' AS __value UNION ALL SELECT DISTINCT object_type,HEX(object_type) FROM report_details WHERE group_name = ${fleet:sqlstring}",
-        "definition": "SELECT 'All' AS __text,'*' AS __value UNION ALL SELECT DISTINCT object_type,HEX(object_type) FROM report_details WHERE group_name = ${fleet:sqlstring}",
+        "label": "物件類型",
+        "query": "SELECT '全部' AS __text,'*' AS __value UNION ALL SELECT DISTINCT object_type,HEX(object_type) FROM report_details WHERE group_name = ${fleet:sqlstring}",
+        "definition": "SELECT '全部' AS __text,'*' AS __value UNION ALL SELECT DISTINCT object_type,HEX(object_type) FROM report_details WHERE group_name = ${fleet:sqlstring}",
         "datasource": {
           "type": "mysql",
           "uid": "${source}"
@@ -411,9 +691,9 @@
       {
         "type": "query",
         "name": "peer",
-        "label": "Peer",
-        "query": "SELECT 'All' AS __text,'*' AS __value UNION ALL SELECT DISTINCT peer,HEX(peer) FROM report_details WHERE group_name = ${fleet:sqlstring}",
-        "definition": "SELECT 'All' AS __text,'*' AS __value UNION ALL SELECT DISTINCT peer,HEX(peer) FROM report_details WHERE group_name = ${fleet:sqlstring}",
+        "label": "資料庫",
+        "query": "SELECT '全部' AS __text,'*' AS __value UNION ALL SELECT DISTINCT peer,HEX(peer) FROM report_details WHERE group_name = ${fleet:sqlstring}",
+        "definition": "SELECT '全部' AS __text,'*' AS __value UNION ALL SELECT DISTINCT peer,HEX(peer) FROM report_details WHERE group_name = ${fleet:sqlstring}",
         "datasource": {
           "type": "mysql",
           "uid": "${source}"
@@ -428,9 +708,9 @@
       {
         "type": "query",
         "name": "object",
-        "label": "Object",
-        "query": "SELECT 'All' AS __text,'*' AS __value UNION ALL SELECT DISTINCT object_name,HEX(object_name) FROM report_details WHERE group_name = ${fleet:sqlstring}",
-        "definition": "SELECT 'All' AS __text,'*' AS __value UNION ALL SELECT DISTINCT object_name,HEX(object_name) FROM report_details WHERE group_name = ${fleet:sqlstring}",
+        "label": "物件名稱",
+        "query": "SELECT '全部' AS __text,'*' AS __value UNION ALL SELECT DISTINCT object_name,HEX(object_name) FROM report_details WHERE group_name = ${fleet:sqlstring}",
+        "definition": "SELECT '全部' AS __text,'*' AS __value UNION ALL SELECT DISTINCT object_name,HEX(object_name) FROM report_details WHERE group_name = ${fleet:sqlstring}",
         "datasource": {
           "type": "mysql",
           "uid": "${source}"
@@ -447,7 +727,7 @@
   "links": [
     {
       "type": "dashboards",
-      "title": "Schema reports",
+      "title": "其他報表",
       "tags": [
         "oracle-schema"
       ],
