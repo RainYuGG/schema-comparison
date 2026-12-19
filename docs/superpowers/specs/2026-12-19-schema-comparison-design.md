@@ -4,12 +4,11 @@
 
 ## 使用情境與架構
 
-維運人員要從 40 台以上的 Oracle 19c+ 資料庫快速定位結構差異。主要入口採用繁體中文的 Schema Diff Explorer，Grafana 保留整體統計、90 天趨勢、收集健康度及既有差異頁。Grafana 的巢狀表格可用於摘要，自建介面則能控制多層展開、按需載入和逐欄比對。
+維運人員從同一個 Schema Explorer 查看 40 台以上的 Oracle 19c+ 資料庫。「結構比對」支援按需展開與逐欄比對。「趨勢與收集狀態」讀取全群組近 7、30 或 90 天的統計與最後一次收集的站點狀態，首次收集失敗時也能查看。
 
 ```text
 Oracle 各站（LOG 唯讀） → Go 定時收集與比對 → MariaDB
-                                            ├─ 唯讀 API → Schema Diff Explorer
-                                            └─ 報表 views → Grafana
+                                            └─ 唯讀 API → Schema Explorer
 ```
 
 沿用單一 Go 執行檔。cron 每晚執行 run，部署後可手動執行。另以 serve 常駐提供 Go net/http API 及 go:embed 打包的靜態資源。兩個程序分開管理權限，只有收集程序能連 Oracle。Web 查詢、搜尋及切換比較範圍均讀取 MariaDB。

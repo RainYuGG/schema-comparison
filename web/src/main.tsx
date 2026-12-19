@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { Alert, Button, ConfigProvider, Empty, Modal, Select, Spin } from 'antd'
+import { Alert, Button, ConfigProvider, Empty, Modal, Segmented, Select, Spin } from 'antd'
 import zhTW from 'antd/locale/zh_TW'
 import { DatabaseOutlined, DownOutlined, ReloadOutlined, ClockCircleOutlined } from '@ant-design/icons'
 import { Explorer } from './Explorer'
+import { History } from './History'
 import { request, type Group } from './model'
 import './style.css'
 
@@ -64,6 +65,7 @@ function PeerSelector({
   )
 }
 function App() {
+  const [view, setView] = useState('結構比對')
   const [groups, setGroups] = useState<Group[]>()
   const [group, setGroup] = useState<Group>()
   const [peers, setPeers] = useState<string[]>([])
@@ -138,7 +140,12 @@ function App() {
       </header>
       <div className="shell">
         <div className="top">
-          <h1>資料庫結構比對</h1>
+          <Segmented
+            size="large"
+            value={view}
+            onChange={setView}
+            options={['結構比對', '趨勢與收集狀態']}
+          />
           {groups && group && (
             <div className="scope">
               <span>比較群組</span>
@@ -148,7 +155,7 @@ function App() {
                 onChange={(name) => select(groups!.find((g) => g.name === name)!)}
                 options={groups?.map((g) => ({ value: g.name, label: g.name }))}
               />
-              {group.ready && (
+              {view === '結構比對' && group.ready && (
                 <PeerSelector key={group.name} group={group} peers={peers} change={setPeers} />
               )}
             </div>
@@ -160,6 +167,8 @@ function App() {
           <Spin />
         ) : !group ? (
           <Empty description="尚未收集任何群組" />
+        ) : view === '趨勢與收集狀態' ? (
+          <History key={group.name} group={group.name} />
         ) : !group.ready || group.peers.length < 2 ? (
           <Empty
             description={
