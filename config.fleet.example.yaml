@@ -1,0 +1,23 @@
+collector:
+  max_concurrency: 2
+  query_timeout: 120s
+  retention_days: 90
+
+report:
+  dsn_env: MARIADB_DSN
+
+groups:
+  - name: production
+    owners: [CIM, SAR]
+    databases:
+      - name: F12
+        dsn_env: ORACLE_F12_DSN
+        owner_map: {SAR: F12SAR}
+      - name: F18
+        dsn_env: ORACLE_F18_DSN
+        owner_map: {SAR: F18SAR}
+      - name: DB03
+        dsn_env: ORACLE_DB03_DSN
+      - name: F17
+        dsn_env: ORACLE_F17_DSN
+        owner_map: {SAR: F17SAR}

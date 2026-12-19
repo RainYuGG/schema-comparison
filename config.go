@@ -29,12 +29,24 @@ type Group struct {
 	Databases []Target `yaml:"databases"`
 }
 type Target struct {
-	Name   string `yaml:"name"`
-	DSNEnv string `yaml:"dsn_env"`
+	Name     string            `yaml:"name"`
+	DSNEnv   string            `yaml:"dsn_env"`
+	OwnerMap map[string]string `yaml:"owner_map"`
 }
 
 var label = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,64}$`)
 var envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+func (p Target) physicalOwner(logical string) string {
+	if actual, ok := p.OwnerMap[logical]; ok {
+		return actual
+	}
+	return logical
+}
+
+func validOwner(s string) bool {
+	return strings.TrimSpace(s) != "" && len(s) <= 128 && s != "PUBLIC"
+}
 
 func loadConfig(path string) (Config, error) {
 	var c Config
@@ -68,7 +80,7 @@ func loadConfig(path string) (Config, error) {
 		groups[g.Name] = true
 		owners := map[string]bool{}
 		for _, s := range g.Owners {
-			if strings.TrimSpace(s) == "" || len(s) > 128 || owners[s] || s == "PUBLIC" {
+			if !validOwner(s) || owners[s] {
 				return c, fmt.Errorf("invalid or duplicate owner %q in %s", s, g.Name)
 			}
 			owners[s] = true
@@ -77,6 +89,19 @@ func loadConfig(path string) (Config, error) {
 		for _, p := range g.Databases {
 			if !label.MatchString(p.Name) || peers[p.Name] || !envName.MatchString(p.DSNEnv) || envs[p.DSNEnv] || p.DSNEnv == c.Report.DSNEnv {
 				return c, fmt.Errorf("invalid or duplicate peer or DSN reference in %s", g.Name)
+			}
+			for logical := range p.OwnerMap {
+				if !owners[logical] {
+					return c, fmt.Errorf("%s/%s: unknown logical owner %q", g.Name, p.Name, logical)
+				}
+			}
+			used := map[string]bool{}
+			for _, logical := range g.Owners {
+				actual := p.physicalOwner(logical)
+				if !validOwner(actual) || used[actual] {
+					return c, fmt.Errorf("%s/%s: invalid or duplicate physical owner %q", g.Name, p.Name, actual)
+				}
+				used[actual] = true
 			}
 			peers[p.Name], envs[p.DSNEnv] = true, true
 		}

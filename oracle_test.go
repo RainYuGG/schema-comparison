@@ -23,7 +23,7 @@ func TestOraclePilot(t *testing.T) {
 		}
 		defer db.Close()
 		result := map[Key]Attributes{}
-		err = collect(context.Background(), db, []string{"APP", "GONE"}, 2*time.Minute, func(o Object) error {
+		err = collect(context.Background(), db, []string{"APP", "GONE"}, Target{}, 2*time.Minute, func(o Object) error {
 			if _, exists := result[o.Key]; exists {
 				t.Errorf("duplicate generated identity %v", o.Key)
 			}
@@ -94,5 +94,61 @@ func TestNormalization(t *testing.T) {
 	ix := normalize("A", "INDEX", Attributes{"OBJ_NAME": "IDX", "COLUMN": "SYS_TEMP", "EXPRESSION": "upper(x)", "POS": "2"})
 	if _, ok := ix.Attrs["COLUMN_2"]; ok || ix.Attrs["EXPRESSION_2"] != "upper(x)" {
 		t.Fatal(ix)
+	}
+}
+
+func TestOwnerReferences(t *testing.T) {
+	m := Target{OwnerMap: map[string]string{"SAR": "F12SAR"}}.logicalOwners()
+	for _, k := range []string{"REFERENCED_OWNER", "INDEX_OWNER", "ITYP_OWNER", "DATA_TYPE_OWNER", "TABLE_OWNER", "GRANTOR", "GRANTEE"} {
+		attrs := Attributes{k: "F12SAR", "OBJ_NAME": "F12SAR", "DEFAULT": "'F12SAR'"}
+		m.translate("SYNONYM", attrs)
+		if attrs[k] != "SAR" || attrs["DEFAULT"] != "'F12SAR'" || attrs["OBJ_NAME"] != "F12SAR" {
+			t.Fatal(attrs)
+		}
+	}
+	remote := Attributes{"TABLE_OWNER": "F12SAR", "DB_LINK": "DB_REMOTE"}
+	m.translate("SYNONYM", remote)
+	if remote["TABLE_OWNER"] != "F12SAR" {
+		t.Fatal(remote)
+	}
+}
+
+func TestFleetOracle(t *testing.T) {
+	dsn := os.Getenv("TEST_FLEET_ORACLE")
+	if dsn == "" {
+		t.Skip("requires testdata/fleet.sql")
+	}
+	db, err := sql.Open("oracle", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	cfg, err := loadConfig("config.fleet.example.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := cfg.Groups[0]
+	var first map[Key]Attributes
+	for _, p := range g.Databases {
+		objects := map[Key]Attributes{}
+		err := collect(context.Background(), db, g.Owners, p, time.Minute, func(o Object) error {
+			if o.Attrs == nil {
+				t.Fatalf("missing %v", o.Key)
+			}
+			objects[o.Key] = o.Attrs
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if objects[Key{Owner: "SAR", Table: "T", Kind: "TABLE", Name: "T"}] == nil || objects[Key{Owner: "CIM", Table: "BASE", Kind: "TABLE", Name: "BASE"}] == nil {
+			t.Fatal(objects)
+		}
+		if first == nil {
+			first = objects
+		}
+		if !reflect.DeepEqual(first, objects) {
+			t.Fatalf("%s differs: %v vs %v", p.Name, first, objects)
+		}
 	}
 }

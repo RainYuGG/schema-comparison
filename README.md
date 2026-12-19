@@ -39,6 +39,21 @@ ORACLE_DB02_DSN='oracle://LOG:secret@db02.example:1521/APP_PDB'
 
 Export these assignments in the job environment. Never commit credentials. Full defaults and expressions may contain sensitive text. Restrict database access, protect MariaDB storage and backups and isolate the Grafana data source for authorized reviewers. Dashboard permissions alone do not prevent other data source users from querying the views.
 
+## Shared and site-specific owners
+
+Use [config.fleet.example.yaml](config.fleet.example.yaml) for a fleet with common schemas and a few site-specific names. List logical owners once in `owners`. Each peer can override individual entries in `owner_map` using the logical name as the key and its exact Oracle owner as the value. Unlisted owners use their logical name unchanged.
+
+| Peer | CIM in Oracle | SAR in Oracle | Per-peer override |
+| --- | --- | --- | --- |
+| F12 | CIM | F12SAR | `owner_map: {SAR: F12SAR}` |
+| F18 | CIM | F18SAR | `owner_map: {SAR: F18SAR}` |
+| DB03 | CIM | SAR | None |
+| F17 | CIM | F17SAR | `owner_map: {SAR: F17SAR}` |
+
+The collector binds physical owners in Oracle and uses logical names in comparisons, including local foreign keys, index and type owners, synonym targets and grant principals. It leaves SQL expression text, object names and remote synonym targets unchanged. Review the map when both the logical name and the site-specific name exist as separate local schemas. Choose a distinct logical label in that case to avoid confusing references.
+
+For 40+ databases, repeat the peer entries and start at two concurrent sessions across the fleet. Keep all peers in one group if every peer should be compared with every other one. A failed collection blocks publication for that entire group. If only some sites should have SAR, define a CIM group covering all sites and a separate SAR group covering the relevant sites. Reuse the same DSN references across groups. Each group collects independently.
+
 ## Run
 
 ```sh
@@ -84,6 +99,8 @@ There is no reference database. Each logical object has a case-sensitive identit
 - Expression text retains literal case and whitespace apart from outer trimming. Semantically equivalent SQL written differently can show as drift. The collector never reads application rows or modifies Oracle. It excludes physical storage, partition layouts, optimizer statistics, generated internal columns, effective privileges, executable code, view SQL and sequence definitions.
 
 ## Tests
+
+For the fleet mapping test, use a separate disposable Oracle Free database. Define `pw` and run `@testdata/fleet.sql` from the repository root in SQL*Plus as a local administrator. Set `TEST_FLEET_ORACLE` to its LOG DSN. The test collects each mapping against the same fixture and checks that all logical snapshots match.
 
 `go test ./...` runs offline tests. Integration tests opt in through environment variables. Use **only disposable databases**. The tests create views, publish reports and prune data.
 

@@ -132,7 +132,7 @@ func collectPeer(ctx context.Context, db *sql.DB, id int64, p Target, owners []s
 		msg = err.Error()
 	} else {
 		defer source.Close()
-		err = collect(ctx, source, owners, timeout, func(o Object) error {
+		err = collect(ctx, source, owners, p, timeout, func(o Object) error {
 			if o.Attrs != nil {
 				n++
 			}

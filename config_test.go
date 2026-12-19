@@ -23,3 +23,27 @@ func TestConfig(t *testing.T) {
 		}
 	}
 }
+
+func TestFleetOwners(t *testing.T) {
+	c, err := loadConfig("config.fleet.example.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := c.Groups[0]
+	for i, want := range []string{"F12SAR", "F18SAR", "SAR", "F17SAR"} {
+		p := g.Databases[i]
+		if p.physicalOwner("SAR") != want || p.physicalOwner("CIM") != "CIM" {
+			t.Fatal(p)
+		}
+	}
+	data, _ := os.ReadFile("config.fleet.example.yaml")
+	for _, bad := range []string{"TYPO: F12SAR", "SAR: CIM", "SAR: PUBLIC", "SAR: ''"} {
+		file := t.TempDir() + "/bad.yaml"
+		if err := os.WriteFile(file, []byte(strings.Replace(string(data), "SAR: F12SAR", bad, 1)), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := loadConfig(file); err == nil {
+			t.Fatal("accepted", bad)
+		}
+	}
+}

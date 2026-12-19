@@ -27,7 +27,38 @@ type Object struct {
 	Attrs Attributes
 }
 
-func collect(ctx context.Context, db *sql.DB, owners []string, timeout time.Duration, emit func(Object) error) error {
+type logicalOwners map[string]string
+
+func (p Target) logicalOwners() logicalOwners {
+	aliases := make(logicalOwners, len(p.OwnerMap))
+	for logical, physical := range p.OwnerMap {
+		aliases[physical] = logical
+	}
+	return aliases
+}
+
+// Translate only dictionary fields that identify local owners. Never rewrite
+// expression text, object names, or a synonym's remote target.
+func (aliases logicalOwners) translate(kind string, a Attributes) {
+	if len(aliases) == 0 {
+		return
+	}
+	for _, field := range []string{"OBJ_OWNER", "INDEX_OWNER", "ITYP_OWNER", "DATA_TYPE_OWNER", "REFERENCED_OWNER", "TABLE_OWNER", "GRANTOR", "GRANTEE"} {
+		if field == "TABLE_OWNER" && a["DB_LINK"] != "" {
+			continue
+		}
+		if name, ok := aliases[a[field]]; ok {
+			a[field] = name
+		}
+	}
+	if kind == "OWNER" {
+		if name, ok := aliases[a["OBJ_NAME"]]; ok {
+			a["OBJ_NAME"] = name
+		}
+	}
+}
+
+func collect(ctx context.Context, db *sql.DB, owners []string, target Target, timeout time.Duration, emit func(Object) error) error {
 	db.SetMaxOpenConns(1)
 	dial, cancel := context.WithTimeout(ctx, timeout)
 	conn, err := db.Conn(dial)
@@ -49,11 +80,12 @@ func collect(ctx context.Context, db *sql.DB, owners []string, timeout time.Dura
 	if err != nil {
 		return fmt.Errorf("read-only transaction: %w", err)
 	}
+	aliases := target.logicalOwners()
 	for _, owner := range owners {
 		tables := map[string]bool{}
 		for _, q := range dictionary {
 			query, cancel := context.WithTimeout(ctx, timeout)
-			err := readObjects(query, tx, q, owner, func(o Object) error {
+			err := readObjects(query, tx, q, owner, target.physicalOwner(owner), aliases, func(o Object) error {
 				if o.Kind == "TABLE" {
 					tables[o.Name] = true
 				}
@@ -71,10 +103,10 @@ func collect(ctx context.Context, db *sql.DB, owners []string, timeout time.Dura
 	return tx.Rollback()
 }
 
-func readObjects(ctx context.Context, tx *sql.Tx, q dictionaryQuery, owner string, emit func(Object) error) error {
-	args := []any{owner}
+func readObjects(ctx context.Context, tx *sql.Tx, q dictionaryQuery, owner, physical string, aliases logicalOwners, emit func(Object) error) error {
+	args := []any{physical}
 	if q.kind == "SYNONYM" {
-		args = append(args, owner)
+		args = append(args, physical)
 	}
 	rows, err := tx.QueryContext(ctx, q.query, args...)
 	if err != nil {
@@ -131,6 +163,7 @@ func readObjects(ctx context.Context, tx *sql.Tx, q dictionaryQuery, owner strin
 				a[columns[i]] = v.String
 			}
 		}
+		aliases.translate(q.kind, a)
 		obj := normalize(owner, q.kind, a)
 		if obj.Name == "" {
 			return errors.New("dictionary returned an empty name")
