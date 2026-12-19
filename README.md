@@ -16,6 +16,12 @@ Embedded read-only Web UI reading MariaDB (linked directly from Grafana tables v
 
 ![Oracle 19c Schema Diff Tree UI](docs/images/tree-diff-ui.jpg)
 
+### Diff Pattern Clustering & Draft Patch SQL (`10,000+` Tables Triage)
+
+Collapses thousands of repetitive diffs into prioritized **P0–P3** systemic pattern groups and provides 1-click per-DB Oracle 19c Draft Patch SQL download (with real `actual_owner` substitution and `-- [REVIEW BEFORE RUN]` guards on destructive statements):
+
+![Oracle 19c Diff Pattern Clustering and Draft SQL](docs/images/patterns-triage-ui.jpg)
+
 ## Supported Oracle 19c Object Categories (9 Types)
 
 1. `TABLE` (table attributes, columns, constraints, partition strategy & keys)
