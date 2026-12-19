@@ -9,6 +9,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"testing/fstest"
 )
 
 func TestExplorerAPI(t *testing.T) {
@@ -167,5 +168,19 @@ func TestSnapshotTransitions(t *testing.T) {
 	}
 	if n := query("search?q=Mixed&peer=three&peer=four").Nodes; len(n) != 0 {
 		t.Fatal("children of absent table")
+	}
+}
+
+func TestStaticAndAPIRoutes(t *testing.T) {
+	h := webHandler(nil, fstest.MapFS{"index.html": {Data: []byte("Schema Explorer")}})
+	for _, tc := range []struct {
+		method, path string
+		code         int
+	}{{"GET", "/", 200}, {"POST", "/api/v1/tree", 405}, {"GET", "/api/unknown", 404}} {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest(tc.method, tc.path, nil))
+		if w.Code != tc.code {
+			t.Fatalf("%s %s got %d", tc.method, tc.path, w.Code)
+		}
 	}
 }

@@ -1,0 +1,19 @@
+[Unit]
+Description=Oracle Schema Explorer (read-only)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+DynamicUser=true
+EnvironmentFile=/etc/schema-comparison/explorer.env
+LoadCredential=config.yaml:/etc/schema-comparison/config.yaml
+ExecStart=/opt/schema-comparison/schema-comparison serve --config %d/config.yaml --listen 127.0.0.1:8080
+Restart=on-failure
+RestartSec=10
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+
+[Install]
+WantedBy=multi-user.target

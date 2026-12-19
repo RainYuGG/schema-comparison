@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"embed"
 	"errors"
 	"io/fs"
@@ -36,16 +37,7 @@ func serve(ctx context.Context, c Config, addr string) error {
 	if err != nil {
 		return err
 	}
-	mux := http.NewServeMux()
-	mux.Handle("/api/", apiHandler(db))
-	mux.Handle("GET /", http.FileServerFS(root))
-	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("X-Content-Type-Options", "nosniff")
-		w.Header().Set("X-Frame-Options", "DENY")
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; worker-src 'self' blob:; object-src 'none'; base-uri 'none'")
-		mux.ServeHTTP(w, r)
-	})
-	srv := &http.Server{Handler: handler, Addr: addr, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 45 * time.Second, IdleTimeout: 60 * time.Second}
+	srv := &http.Server{Handler: webHandler(db, root), Addr: addr, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 45 * time.Second, IdleTimeout: 60 * time.Second}
 	stop := context.AfterFunc(ctx, func() {
 		timeout, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
@@ -57,4 +49,16 @@ func serve(ctx context.Context, c Config, addr string) error {
 		return err
 	}
 	return nil
+}
+
+func webHandler(db *sql.DB, root fs.FS) http.Handler {
+	mux := http.NewServeMux()
+	mux.Handle("GET /api/", apiHandler(db))
+	mux.Handle("GET /", http.FileServerFS(root))
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("X-Frame-Options", "DENY")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; worker-src 'self' blob:; object-src 'none'; base-uri 'none'")
+		mux.ServeHTTP(w, r)
+	})
 }
