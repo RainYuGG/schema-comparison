@@ -348,3 +348,38 @@ func TestOracleExtractorEnforcesSingleConnectionAndTimeout(t *testing.T) {
 		t.Fatalf("MaxOpenConnections = %d, want 1", stats.MaxOpenConnections)
 	}
 }
+
+func TestBuildGoOraURLTimeouts(t *testing.T) {
+	cfg, _ := testConfig(t)
+	cfg.OracleDefaults.ConnectTimeout = 15 * time.Second
+	cfg.OracleDefaults.QueryTimeout = 60 * time.Second
+	ext := NewOracleExtractor(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
+
+	opts := ext.buildGoOraURLOptions(cfg.DBs[0])
+	if opts["CONNECT TIMEOUT"] != "15" {
+		t.Fatalf("CONNECT TIMEOUT = %q, want 15", opts["CONNECT TIMEOUT"])
+	}
+	if opts["TIMEOUT"] != "60" {
+		t.Fatalf("TIMEOUT = %q, want 60", opts["TIMEOUT"])
+	}
+
+	// Sub-second non-zero durations clamp to "1" instead of "0" (which disables timeouts)
+	cfg.OracleDefaults.ConnectTimeout = 500 * time.Millisecond
+	cfg.OracleDefaults.QueryTimeout = 500 * time.Millisecond
+	optsSmall := ext.buildGoOraURLOptions(cfg.DBs[0])
+	if optsSmall["CONNECT TIMEOUT"] != "1" || optsSmall["TIMEOUT"] != "1" {
+		t.Fatalf("sub-second clamp failed: %v", optsSmall)
+	}
+}
+
+func TestQueriesExcludeRecycleBinTriggersAndSysPLSQL(t *testing.T) {
+	trgSQL := strings.ToUpper(queryTriggersSQL(2))
+	if !strings.Contains(trgSQL, "TABLE_NAME NOT LIKE 'BIN$") || !strings.Contains(trgSQL, "TRIGGER_NAME NOT LIKE 'BIN$") {
+		t.Fatalf("queryTriggersSQL must exclude BIN$ recyclebin triggers: %s", trgSQL)
+	}
+	objSQL := strings.ToUpper(queryPLSQLObjectsSQL(2))
+	srcSQL := strings.ToUpper(queryPLSQLSourceSQL(2))
+	if !strings.Contains(objSQL, "SYS_PLSQL") || !strings.Contains(srcSQL, "SYS_PLSQL") {
+		t.Fatalf("PLSQL queries must exclude SYS_PLSQL_* generated types")
+	}
+}

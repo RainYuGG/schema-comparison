@@ -17,7 +17,10 @@ import (
 //go:embed migrations/001_init.sql
 var initMigrationSQL string
 
-const bulkBatchSize = 500
+const (
+	bulkBatchSize      = 500
+	bulkMaxPayloadByte = 4 * 1024 * 1024 // 4MB safety cap under MariaDB default 16MB max_allowed_packet
+)
 
 // RetentionStats summarizes rows pruned during CleanupRetention.
 type RetentionStats struct {
@@ -167,16 +170,24 @@ func (s *MariaDBStore) SaveDBSnapshot(
 			}
 		}
 
-		for start := 0; start < len(uniqueDefs); start += bulkBatchSize {
-			end := min(start+bulkBatchSize, len(uniqueDefs))
-			batch := uniqueDefs[start:end]
-			ph := make([]string, len(batch))
-			args := make([]any, 0, len(batch)*5)
-			for i, o := range batch {
-				ph[i] = "(?, ?, ?, ?, ?)"
+		// Byte-budget + row-count batching with ON DUPLICATE KEY UPDATE (never silently suppresses strict-mode errors).
+		for start := 0; start < len(uniqueDefs); {
+			var ph []string
+			var args []any
+			bytesAcc := 0
+			for start < len(uniqueDefs) && len(ph) < bulkBatchSize {
+				o := uniqueDefs[start]
+				rowBytes := len(o.CanonicalJSON) + 128
+				if len(ph) > 0 && bytesAcc+rowBytes > bulkMaxPayloadByte {
+					break
+				}
+				ph = append(ph, "(?, ?, ?, ?, ?)")
 				args = append(args, o.Fingerprint, string(o.Key.Type), string(o.CanonicalJSON), len(o.CanonicalJSON), now)
+				bytesAcc += rowBytes
+				start++
 			}
-			q := `INSERT IGNORE INTO object_definitions (fingerprint, object_type, canonical_json, byte_size, first_seen_at) VALUES ` + strings.Join(ph, ",")
+			q := `INSERT INTO object_definitions (fingerprint, object_type, canonical_json, byte_size, first_seen_at) VALUES ` +
+				strings.Join(ph, ",") + ` ON DUPLICATE KEY UPDATE fingerprint = fingerprint`
 			if _, err := tx.ExecContext(ctx, q, args...); err != nil {
 				return fmt.Errorf("insert object_definitions(%s): %w", dbRun.DBName, err)
 			}
@@ -319,20 +330,26 @@ func (s *MariaDBStore) SaveComparison(
 		}
 	}
 
-	// diff_details
-	for start := 0; start < len(result.Details); start += bulkBatchSize {
-		end := min(start+bulkBatchSize, len(result.Details))
-		batch := result.Details[start:end]
-		ph := make([]string, len(batch))
-		args := make([]any, 0, len(batch)*13)
-		for i, r := range batch {
-			ph[i] = "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+	// diff_details (byte-budget + row-count batching for large unified diffs)
+	for start := 0; start < len(result.Details); {
+		var ph []string
+		var args []any
+		bytesAcc := 0
+		for start < len(result.Details) && len(ph) < bulkBatchSize {
+			r := result.Details[start]
+			rowBytes := len(r.RefValue) + len(r.OtherValue) + len(r.AffectedDBs) + 256
+			if len(ph) > 0 && bytesAcc+rowBytes > bulkMaxPayloadByte {
+				break
+			}
+			ph = append(ph, "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
 			args = append(args,
 				compID, string(r.Key.Type), r.Key.LogicalOwner, r.Key.Name,
 				r.DetailKind, r.ItemName, string(r.DiffAction),
 				r.RefLabel, r.RefValue, r.OtherLabel, r.OtherValue,
 				r.AffectedDBCount, r.AffectedDBs,
 			)
+			bytesAcc += rowBytes
+			start++
 		}
 		q := `INSERT INTO diff_details (comparison_id, object_type, logical_owner, object_name, detail_kind, item_name, diff_action, ref_label, ref_value, other_label, other_value, affected_db_count, affected_dbs) VALUES ` + strings.Join(ph, ",")
 		if _, err := tx.ExecContext(ctx, q, args...); err != nil {
@@ -370,11 +387,14 @@ func (s *MariaDBStore) LoadSnapshotForRecompare(
 		}
 	} else {
 		err := s.db.QueryRowContext(ctx,
-			`SELECT run_id, status, started_at FROM snapshot_runs WHERE group_name = ? AND run_id = ?`,
+			`SELECT r.run_id, r.status, r.started_at
+			 FROM snapshot_runs r
+			 WHERE r.group_name = ? AND r.run_id = ? AND r.status IN ('SUCCESS', 'PARTIAL')
+			   AND EXISTS (SELECT 1 FROM snapshot_objects so WHERE so.run_id = r.run_id)`,
 			groupName, runID,
 		).Scan(&resolvedID, &statusStr, &startedAt)
 		if err != nil {
-			return 0, "", time.Time{}, nil, nil, nil, fmt.Errorf("load snapshot_run %d: %w", runID, err)
+			return 0, "", time.Time{}, nil, nil, nil, fmt.Errorf("load retained valid snapshot_run %d: %w", runID, err)
 		}
 	}
 
@@ -427,12 +447,37 @@ func (s *MariaDBStore) LoadSnapshotForRecompare(
 	}
 	oRows.Close()
 
-	// Snapshot objects joined with object_definitions
-	objRows, err := s.db.QueryContext(ctx,
-		`SELECT so.db_name, so.object_type, so.logical_owner, so.actual_owner, so.object_name, so.fingerprint, od.canonical_json
+	// Load distinct object_definitions ONCE for this run so 40+ DBs share immutable []byte slices in Go heap.
+	defMap := make(map[string][]byte)
+	defRows, err := s.db.QueryContext(ctx,
+		`SELECT DISTINCT od.fingerprint, od.canonical_json
 		 FROM snapshot_objects so
 		 INNER JOIN object_definitions od ON od.fingerprint = so.fingerprint
 		 WHERE so.run_id = ?`,
+		resolvedID,
+	)
+	if err != nil {
+		return 0, "", time.Time{}, nil, nil, nil, fmt.Errorf("load object_definitions for run %d: %w", resolvedID, err)
+	}
+	for defRows.Next() {
+		var fp, jsonStr string
+		if err := defRows.Scan(&fp, &jsonStr); err != nil {
+			defRows.Close()
+			return 0, "", time.Time{}, nil, nil, nil, err
+		}
+		defMap[fp] = []byte(jsonStr)
+	}
+	if err := defRows.Err(); err != nil {
+		defRows.Close()
+		return 0, "", time.Time{}, nil, nil, nil, err
+	}
+	defRows.Close()
+
+	// Snapshot objects (lightweight scan, attaching shared []byte from defMap)
+	objRows, err := s.db.QueryContext(ctx,
+		`SELECT db_name, object_type, logical_owner, actual_owner, object_name, fingerprint
+		 FROM snapshot_objects
+		 WHERE run_id = ?`,
 		resolvedID,
 	)
 	if err != nil {
@@ -443,12 +488,12 @@ func (s *MariaDBStore) LoadSnapshotForRecompare(
 	var objects []model.NormalizedObject
 	for objRows.Next() {
 		var o model.NormalizedObject
-		var typ, jsonStr string
-		if err := objRows.Scan(&o.DBName, &typ, &o.Key.LogicalOwner, &o.ActualOwner, &o.Key.Name, &o.Fingerprint, &jsonStr); err != nil {
+		var typ string
+		if err := objRows.Scan(&o.DBName, &typ, &o.Key.LogicalOwner, &o.ActualOwner, &o.Key.Name, &o.Fingerprint); err != nil {
 			return 0, "", time.Time{}, nil, nil, nil, err
 		}
 		o.Key.Type = model.ObjectType(typ)
-		o.CanonicalJSON = []byte(jsonStr)
+		o.CanonicalJSON = defMap[o.Fingerprint]
 		objects = append(objects, o)
 	}
 	if err := objRows.Err(); err != nil {
@@ -515,7 +560,18 @@ func (s *MariaDBStore) CleanupRetention(ctx context.Context, groupName string, k
 	}
 	stats.PrunedSnapshotRows, _ = res.RowsAffected()
 
-	_, _ = s.db.ExecContext(ctx, `DELETE FROM snapshot_db_owners WHERE run_id IN (`+inClause+`)`, args...)
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM snapshot_db_owners WHERE run_id IN (`+inClause+`)`, args...); err != nil {
+		return stats, fmt.Errorf("prune snapshot_db_owners: %w", err)
+	}
+
+	// Prune heavy diff_details / diff_object_variants / diff_objects for pruned runs (keeping diff_summary permanently)
+	// so orphan fingerprints in object_definitions can actually be reclaimed.
+	for _, tbl := range []string{"diff_details", "diff_object_variants", "diff_objects"} {
+		q := `DELETE t FROM ` + tbl + ` t INNER JOIN comparison_runs cr ON cr.comparison_id = t.comparison_id WHERE cr.run_id IN (` + inClause + `)`
+		if _, err := s.db.ExecContext(ctx, q, args...); err != nil {
+			return stats, fmt.Errorf("prune %s: %w", tbl, err)
+		}
+	}
 
 	// Delete orphan definitions no longer referenced by any snapshot_objects or diff_object_variants.
 	orphanRes, err := s.db.ExecContext(ctx,

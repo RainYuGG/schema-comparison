@@ -248,6 +248,9 @@ func TestStoreCleanupRetentionPrunesOldSnapshotsAndOrphanDefinitions(t *testing.
 		_, err = st.SaveComparison(ctx, runID, "default", model.RunSuccess, now, &model.ComparisonResult{
 			BaselineMode: model.BaselineMajority,
 			Summaries:    []model.DiffSummaryRow{{ObjectType: model.ObjTable, DBName: "ALL", TotalObjects: 1, MatchedObjects: 1}},
+			Objects:      []model.DiffObjectRow{{Key: key, Status: model.StatusMatch, VariantCount: 1, PresentDBCount: 1, RefLabel: "V1", MatrixSummary: "V1(1): F12"}},
+			Variants:     []model.DiffObjectVariantRow{{Key: key, DBName: "F12", ActualOwner: "CIM", VariantLabel: "V1", Fingerprint: fp, IsDivergent: false}},
+			Details:      []model.DiffDetailRow{{Key: key, DetailKind: "TABLE_ATTR", ItemName: "X", DiffAction: model.ActionMismatch, RefLabel: "V1", RefValue: "A", OtherLabel: "V2", OtherValue: "B", AffectedDBCount: 1, AffectedDBs: "F12"}},
 		}, true, "")
 		if err != nil {
 			t.Fatalf("SaveComparison %d: %v", i, err)
@@ -261,11 +264,19 @@ func TestStoreCleanupRetentionPrunesOldSnapshotsAndOrphanDefinitions(t *testing.
 	if stats.PrunedSnapshotRows != 2 || stats.PrunedOrphanDefs != 2 {
 		t.Fatalf("unexpected retention stats: %+v", stats)
 	}
-	var sumCount, snapCount, defCount int
+	var sumCount, snapCount, defCount, varCount int
 	_ = db.QueryRow("SELECT COUNT(*) FROM diff_summary").Scan(&sumCount)
 	_ = db.QueryRow("SELECT COUNT(*) FROM snapshot_objects").Scan(&snapCount)
 	_ = db.QueryRow("SELECT COUNT(*) FROM object_definitions").Scan(&defCount)
-	if sumCount != 4 || snapCount != 2 || defCount != 2 {
-		t.Fatalf("post-retention counts: summary=%d snap=%d defs=%d (want 4, 2, 2)", sumCount, snapCount, defCount)
+	_ = db.QueryRow("SELECT COUNT(*) FROM diff_object_variants").Scan(&varCount)
+	if sumCount != 4 || snapCount != 2 || defCount != 2 || varCount != 2 {
+		t.Fatalf("post-retention counts: summary=%d snap=%d defs=%d variants=%d (want 4, 2, 2, 2)", sumCount, snapCount, defCount, varCount)
+	}
+
+	// Explicit runID > 0 for a pruned run must return an error (preventing fake 0-object recompare!)
+	var prunedRunID int64
+	_ = db.QueryRow("SELECT MIN(run_id) FROM snapshot_runs").Scan(&prunedRunID)
+	if _, _, _, _, _, _, err := st.LoadSnapshotForRecompare(ctx, "default", prunedRunID); err == nil {
+		t.Fatalf("LoadSnapshotForRecompare on pruned run %d must return error", prunedRunID)
 	}
 }

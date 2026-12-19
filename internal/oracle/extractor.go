@@ -54,13 +54,30 @@ func NewOracleExtractorWithOpener(cfg *config.Config, logger *slog.Logger, opene
 	return &OracleExtractor{cfg: cfg, logger: logger, opener: opener}
 }
 
-func (e *OracleExtractor) openGoOra(dbCfg config.DBConfig, password string) (*sql.DB, error) {
-	urlOpts := map[string]string{
-		"TIMEOUT": strconv.Itoa(int(e.cfg.OracleDefaults.ConnectTimeout.Seconds())),
+func clampSeconds(d time.Duration) string {
+	secs := int(d.Seconds())
+	if d > 0 && secs < 1 {
+		secs = 1
+	}
+	return strconv.Itoa(secs)
+}
+
+func (e *OracleExtractor) buildGoOraURLOptions(dbCfg config.DBConfig) map[string]string {
+	urlOpts := map[string]string{}
+	if e.cfg.OracleDefaults.ConnectTimeout > 0 {
+		urlOpts["CONNECT TIMEOUT"] = clampSeconds(e.cfg.OracleDefaults.ConnectTimeout)
+	}
+	if e.cfg.OracleDefaults.QueryTimeout > 0 {
+		urlOpts["TIMEOUT"] = clampSeconds(e.cfg.OracleDefaults.QueryTimeout)
 	}
 	if e.cfg.ResolveDBTLS(dbCfg) {
 		urlOpts["SSL"] = "enable"
 	}
+	return urlOpts
+}
+
+func (e *OracleExtractor) openGoOra(dbCfg config.DBConfig, password string) (*sql.DB, error) {
+	urlOpts := e.buildGoOraURLOptions(dbCfg)
 	dsn := go_ora.BuildUrl(
 		dbCfg.Host,
 		e.cfg.ResolveDBPort(dbCfg),

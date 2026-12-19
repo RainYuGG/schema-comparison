@@ -59,6 +59,7 @@ type CanonicalConstraint struct {
 	Status          string   `json:"status,omitempty"`
 	DeleteRule      string   `json:"delete_rule,omitempty"`
 	ROwner          string   `json:"r_owner,omitempty"`
+	RConstraintName string   `json:"r_constraint_name,omitempty"` // preserved when RTableName is out-of-scope
 	RTableName      string   `json:"r_table_name,omitempty"`
 	RColumns        []string `json:"r_columns,omitempty"`
 	SearchCondition string   `json:"search_condition,omitempty"`
@@ -288,13 +289,19 @@ func NormalizeSnapshot(snap *model.RawDBSnapshot, cfg config.ComparisonConfig, m
 				continue
 			}
 			rOwner := mapOwner(c.ROwner)
+			rTable := strings.ToUpper(strings.TrimSpace(c.RTableName))
+			rConsName := ""
+			if c.ConstraintType == "R" && rTable == "" {
+				rConsName = strings.ToUpper(strings.TrimSpace(c.RConstraintName))
+			}
 			cc := CanonicalConstraint{
 				Type:            strings.TrimSpace(c.ConstraintType),
 				Generated:       isGen,
 				Status:          strings.TrimSpace(c.Status),
 				DeleteRule:      strings.TrimSpace(c.DeleteRule),
 				ROwner:          rOwner,
-				RTableName:      strings.ToUpper(strings.TrimSpace(c.RTableName)),
+				RConstraintName: rConsName,
+				RTableName:      rTable,
 				RColumns:        append([]string(nil), c.RColumns...),
 				SearchCondition: sc,
 				Columns:         append([]string(nil), c.Columns...),
@@ -425,7 +432,7 @@ func NormalizeSnapshot(snap *model.RawDBSnapshot, cfg config.ComparisonConfig, m
 
 		objName := strings.ToUpper(strings.TrimSpace(ix.IndexName))
 		if isGen {
-			objName = fmt.Sprintf("~GEN:%s:%s:%s", cix.TableName, cix.Uniqueness, strings.Join(sigParts, ","))
+			objName = capObjectName(fmt.Sprintf("~GEN:%s:%s:%s", cix.TableName, cix.Uniqueness, strings.Join(sigParts, ",")))
 		}
 		key := model.ObjectKey{
 			Type:         model.ObjIndex,
@@ -438,10 +445,21 @@ func NormalizeSnapshot(snap *model.RawDBSnapshot, cfg config.ComparisonConfig, m
 	}
 
 	// 4. SYNONYM
+	var dbLinkMatcher *config.Matcher
+	if !cfg.IgnoreDBLink && len(cfg.DBLinkRules) > 0 {
+		var err error
+		dbLinkMatcher, err = config.NewMatcher(nil, cfg.DBLinkRules, nil)
+		if err != nil {
+			return nil, fmt.Errorf("compile dblink_rules: %w", err)
+		}
+	}
 	for _, s := range snap.Synonyms {
 		dbLink := ""
 		if !cfg.IgnoreDBLink {
 			dbLink = strings.ToUpper(strings.TrimSpace(s.DBLink))
+			if dbLink != "" && dbLinkMatcher != nil {
+				dbLink = dbLinkMatcher.ResolveGrantee(dbLink, nil)
+			}
 		}
 		cs := CanonicalSynonym{
 			TableOwner: mapOwner(s.TableOwner),
@@ -530,7 +548,7 @@ func NormalizeSnapshot(snap *model.RawDBSnapshot, cfg config.ComparisonConfig, m
 		key := model.ObjectKey{
 			Type:         model.ObjTabPriv,
 			LogicalOwner: gk.logicalOwner,
-			Name:         fmt.Sprintf("%s|%s|%s", gk.tableName, gk.objType, gk.grantee),
+			Name:         capObjectName(fmt.Sprintf("%s|%s|%s", gk.tableName, gk.objType, gk.grantee)),
 		}
 		if err := emit(key, gk.actualOwner, cp); err != nil {
 			return nil, err
@@ -645,6 +663,9 @@ func normalizePartitionPolicy(p *model.RawPartitionPolicy) *CanonicalPartitionPo
 func generatedConstraintKey(c CanonicalConstraint) string {
 	switch c.Type {
 	case "R":
+		if c.RTableName == "" && c.RConstraintName != "" {
+			return fmt.Sprintf("~GEN:R:(%s)->%s.%s", strings.Join(c.Columns, ","), c.ROwner, c.RConstraintName)
+		}
 		return fmt.Sprintf("~GEN:R:(%s)->%s.%s(%s)",
 			strings.Join(c.Columns, ","), c.ROwner, c.RTableName, strings.Join(c.RColumns, ","))
 	case "C":
@@ -652,6 +673,20 @@ func generatedConstraintKey(c CanonicalConstraint) string {
 	default:
 		return fmt.Sprintf("~GEN:%s:(%s)", c.Type, strings.Join(c.Columns, ","))
 	}
+}
+
+const maxObjectNameRunes = 255
+
+// capObjectName deterministically caps synthetic keys to fit MariaDB VARCHAR(256)
+// without breaking UTF-8 or colliding on long prefixes.
+func capObjectName(name string) string {
+	runes := []rune(name)
+	if len(runes) <= maxObjectNameRunes {
+		return name
+	}
+	sum := sha256.Sum256([]byte(name))
+	hashSuffix := ":" + hex.EncodeToString(sum[:8]) // 17 chars
+	return string(runes[:maxObjectNameRunes-len(hashSuffix)]) + hashSuffix
 }
 
 func isCharType(dt string) bool {

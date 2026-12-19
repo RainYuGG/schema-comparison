@@ -248,3 +248,83 @@ func TestNormalizeAllNineTypesCrossFabOwnersAndIgnoreRules(t *testing.T) {
 		}
 	}
 }
+
+func TestNormalizeDBLinkRulesAndOutOfScopeFKAndKeyCapping(t *testing.T) {
+	cfg := config.ComparisonConfig{
+		NormalizeOwnerInSource: true,
+		DBLinkRules: []config.SchemaRule{
+			{Pattern: `^ERP_F\d+_LINK$`, LogicalOwner: "ERP_LINK"},
+		},
+	}
+	matcher, err := config.NewMatcher(nil, nil, nil)
+	if err != nil {
+		t.Fatalf("NewMatcher: %v", err)
+	}
+
+	longTbl := "TBL_" + string(make([]byte, 0)) + "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+	longGrantee := "ROLE_BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"
+
+	snap1 := &model.RawDBSnapshot{
+		DBName: "F12",
+		Owners: map[string]string{"CIM": "CIM"},
+		Synonyms: []model.RawSynonym{
+			{Owner: "CIM", SynonymName: "SYN_ERP", TableOwner: "ERP", TableName: "ITEM", DBLink: "ERP_F12_LINK"},
+		},
+		Tables: []model.RawTable{{
+			Owner: "CIM", TableName: "CHILD", Temporary: "N", Partitioned: "NO", ReadOnly: "NO",
+			Constraints: []model.RawConstraint{
+				// Out-of-scope FK: RTableName empty, RConstraintName set
+				{ConstraintName: "FK_EXT", ConstraintType: "R", Generated: "USER NAME", Status: "ENABLED",
+					ROwner: "MASTER", RConstraintName: "PK_MASTER_A", Columns: []string{"MID"}},
+			},
+		}},
+		TabPrivs: []model.RawTabPriv{
+			{Owner: "CIM", TableName: longTbl, ObjectType: "TABLE", Grantee: longGrantee, Privilege: "SELECT", Grantable: "NO"},
+		},
+	}
+	snap2 := &model.RawDBSnapshot{
+		DBName: "F18",
+		Owners: map[string]string{"CIM": "CIM"},
+		Synonyms: []model.RawSynonym{
+			{Owner: "CIM", SynonymName: "SYN_ERP", TableOwner: "ERP", TableName: "ITEM", DBLink: "ERP_F18_LINK"},
+		},
+		Tables: []model.RawTable{{
+			Owner: "CIM", TableName: "CHILD", Temporary: "N", Partitioned: "NO", ReadOnly: "NO",
+			Constraints: []model.RawConstraint{
+				{ConstraintName: "FK_EXT", ConstraintType: "R", Generated: "USER NAME", Status: "ENABLED",
+					ROwner: "MASTER", RConstraintName: "PK_MASTER_B", Columns: []string{"MID"}},
+			},
+		}},
+	}
+
+	o1, err := NormalizeSnapshot(snap1, cfg, matcher)
+	if err != nil {
+		t.Fatalf("NormalizeSnapshot(1): %v", err)
+	}
+	o2, err := NormalizeSnapshot(snap2, cfg, matcher)
+	if err != nil {
+		t.Fatalf("NormalizeSnapshot(2): %v", err)
+	}
+
+	// 1. DBLinkRules must normalize ERP_F12_LINK and ERP_F18_LINK to identical fingerprint
+	if findObj(t, o1, model.ObjSynonym, "CIM", "SYN_ERP").Fingerprint != findObj(t, o2, model.ObjSynonym, "CIM", "SYN_ERP").Fingerprint {
+		t.Fatalf("dblink_rules did not normalize SYNONYM DBLink")
+	}
+	// 2. Out-of-scope FK referencing PK_MASTER_A vs PK_MASTER_B must NOT produce identical fingerprint
+	if findObj(t, o1, model.ObjTable, "CIM", "CHILD").Fingerprint == findObj(t, o2, model.ObjTable, "CIM", "CHILD").Fingerprint {
+		t.Fatalf("out-of-scope FK with different RConstraintName must not match")
+	}
+	// 3. Synthetic TAB_PRIV object_name exceeding 255 chars must be deterministically capped <= 255
+	var foundPriv bool
+	for _, o := range o1 {
+		if o.Key.Type == model.ObjTabPriv {
+			foundPriv = true
+			if len([]rune(o.Key.Name)) > 255 {
+				t.Fatalf("TAB_PRIV key len = %d, exceeds 255 VARCHAR(256) limit: %q", len([]rune(o.Key.Name)), o.Key.Name)
+			}
+		}
+	}
+	if !foundPriv {
+		t.Fatalf("TAB_PRIV object missing")
+	}
+}

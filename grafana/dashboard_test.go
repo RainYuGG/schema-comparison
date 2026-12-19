@@ -98,6 +98,11 @@ func TestGrafanaDashboardJSONStructureAndVariables(t *testing.T) {
 	if dataPanelCount < 8 {
 		t.Fatalf("expected at least 8 data panels across 5 rows, got %d", dataPanelCount)
 	}
+	// Verify Panel 103 (Health) evaluates numeric failed_dbs (not string health) so PARTIAL alerts fire.
+	raw, _ := os.ReadFile("oracle-schema-diff-dashboard.json")
+	if strings.Contains(string(raw), `"/^health$/"`) {
+		t.Fatalf("Panel 103 must bind numeric failed_dbs for PARTIAL warning thresholds, not string /^health$/")
+	}
 }
 
 func substituteGrafanaVars(sqlStr string, compID int64) string {

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/RainYuGG/schema-comparison/internal/model"
 	"github.com/RainYuGG/schema-comparison/internal/normalize"
@@ -126,5 +127,80 @@ func TestBuildDetailsStructuredAndUnifiedDiff(t *testing.T) {
 	}
 	if plDetails[0].DetailKind != "SOURCE_DIFF" || !strings.Contains(plDetails[0].OtherValue, "truncated") {
 		t.Fatalf("expected truncated SOURCE_DIFF, got %+v", plDetails[0])
+	}
+}
+
+func TestBuildDetailsUTF8SafeTruncationAndItemNameCapAndHashPartitions(t *testing.T) {
+	// 1. Multi-byte UTF-8 truncation must always produce valid UTF-8
+	zhA := strings.Repeat("-- 這是中文註解測試行\n", 30)
+	zhB := strings.Repeat("-- 這是另一個中文註解\n", 30)
+	refPL := mustJSON(t, normalize.CanonicalPLSQL{SubType: "PACKAGE_BODY", Source: zhA})
+	otherPL := mustJSON(t, normalize.CanonicalPLSQL{SubType: "PACKAGE_BODY", Source: zhB})
+	for maxB := 50; maxB < 75; maxB++ {
+		dets, _, err := BuildDetails(model.ObjPLSQL, "V1", refPL, "V2", otherPL, []string{"F12"}, maxB)
+		if err != nil || len(dets) != 1 {
+			t.Fatalf("maxB=%d err=%v", maxB, err)
+		}
+		if !utf8.ValidString(dets[0].OtherValue) {
+			t.Fatalf("maxB=%d produced invalid UTF-8 string!", maxB)
+		}
+	}
+
+	// 2. Wide constraint logical key > 256 runes capped safely in diff_details.ItemName
+	wideKey := "~GEN:C:" + strings.Repeat("STATUS IN ('A','B','C') AND ", 20)
+	refTbl := mustJSON(t, normalize.CanonicalTable{
+		Columns: []normalize.CanonicalTableColumn{
+			{Name: "OBJ_COL", DataType: "MY_TYPE", DataTypeOwner: "SAR", Nullable: "Y"},
+		},
+		Constraints: []normalize.CanonicalConstraint{
+			{LogicalKey: wideKey, Type: "C", SearchCondition: wideKey},
+		},
+	})
+	otherTbl := mustJSON(t, normalize.CanonicalTable{
+		Columns: []normalize.CanonicalTableColumn{
+			{Name: "OBJ_COL", DataType: "MY_TYPE", DataTypeOwner: "CIM", Nullable: "Y"},
+		},
+	})
+	tDets, _, err := BuildDetails(model.ObjTable, "V1", refTbl, "V2", otherTbl, []string{"F12"}, 16384)
+	if err != nil || len(tDets) != 2 {
+		t.Fatalf("expected 2 TABLE details (DataTypeOwner + wide constraint), got %+v (err=%v)", tDets, err)
+	}
+	for _, d := range tDets {
+		if len([]rune(d.ItemName)) > 256 {
+			t.Fatalf("ItemName len = %d exceeds 256: %q", len([]rune(d.ItemName)), d.ItemName)
+		}
+	}
+
+	// 3. HASH partition count difference (4 vs 2 SYS_P* partitions with empty HIGH_VALUE) must produce detail
+	refHash := mustJSON(t, normalize.CanonicalTablePartitions{
+		PartitioningType: "HASH",
+		Partitions: []normalize.CanonicalPartition{
+			{LogicalKey: "~AUTO:"}, {LogicalKey: "~AUTO:"}, {LogicalKey: "~AUTO:"}, {LogicalKey: "~AUTO:"},
+		},
+	})
+	otherHash := mustJSON(t, normalize.CanonicalTablePartitions{
+		PartitioningType: "HASH",
+		Partitions: []normalize.CanonicalPartition{
+			{LogicalKey: "~AUTO:"}, {LogicalKey: "~AUTO:"},
+		},
+	})
+	hDets, _, err := BuildDetails(model.ObjTablePartition, "V1", refHash, "V2", otherHash, []string{"F12"}, 16384)
+	if err != nil || len(hDets) == 0 {
+		t.Fatalf("HASH partition count mismatch 4 vs 2 must produce detail rows, got %+v (err=%v)", hDets, err)
+	}
+
+	// 4. INDEX PREFIX_LENGTH and TRIGGER BaseObjectType/ColumnName/ReferencingNames must produce details
+	refIdx := mustJSON(t, normalize.CanonicalIndex{TableOwner: "SAR", TableName: "LOT", IndexType: "NORMAL", Uniqueness: "NONUNIQUE", PrefixLength: intP(1)})
+	otherIdx := mustJSON(t, normalize.CanonicalIndex{TableOwner: "SAR", TableName: "LOT", IndexType: "NORMAL", Uniqueness: "NONUNIQUE", PrefixLength: intP(2)})
+	ixDets, _, _ := BuildDetails(model.ObjIndex, "V1", refIdx, "V2", otherIdx, []string{"F12"}, 16384)
+	if len(ixDets) == 0 {
+		t.Fatalf("INDEX PREFIX_LENGTH mismatch must produce detail row")
+	}
+
+	refTrg := mustJSON(t, normalize.CanonicalTrigger{BaseObjectType: "TABLE", ColumnName: "A", ReferencingNames: "NEW AS N"})
+	otherTrg := mustJSON(t, normalize.CanonicalTrigger{BaseObjectType: "VIEW", ColumnName: "B", ReferencingNames: "NEW AS NEW"})
+	trgDets, _, _ := BuildDetails(model.ObjTrigger, "V1", refTrg, "V2", otherTrg, []string{"F12"}, 16384)
+	if len(trgDets) != 3 {
+		t.Fatalf("TRIGGER BaseObjectType/ColumnName/ReferencingNames expected 3 details, got %+v", trgDets)
 	}
 }

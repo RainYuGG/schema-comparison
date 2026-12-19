@@ -43,6 +43,43 @@ func NormalizeSourceText(raw string, ownerAliases map[string]string, replaceOwne
 	return s
 }
 
+func qQuoteClosingDelim(open byte) byte {
+	switch open {
+	case '[':
+		return ']'
+	case '{':
+		return '}'
+	case '(':
+		return ')'
+	case '<':
+		return '>'
+	default:
+		return open
+	}
+}
+
+func rewriteIdentsInSpan(b *strings.Builder, span string, upperMap map[string]string) {
+	n := len(span)
+	i := 0
+	for i < n {
+		if isIdentByte(span[i]) {
+			start := i
+			for i < n && isIdentByte(span[i]) {
+				i++
+			}
+			tok := span[start:i]
+			if repl, ok := upperMap[strings.ToUpper(tok)]; ok {
+				b.WriteString(repl)
+			} else {
+				b.WriteString(tok)
+			}
+			continue
+		}
+		b.WriteByte(span[i])
+		i++
+	}
+}
+
 func replaceOwnerIdentifiers(s string, ownerAliases map[string]string) string {
 	// Only map entries where actual != logical.
 	upperMap := make(map[string]string)
@@ -62,7 +99,50 @@ func replaceOwnerIdentifiers(s string, ownerAliases map[string]string) string {
 	n := len(s)
 	i := 0
 	for i < n {
-		// Skip single-quoted SQL string literals ('...' with '' escapes).
+		// 1. Line comment (--...\n): ignore apostrophes inside comments, still rewrite owner identifiers.
+		if s[i] == '-' && i+1 < n && s[i+1] == '-' {
+			start := i
+			for i < n && s[i] != '\n' {
+				i++
+			}
+			rewriteIdentsInSpan(&b, s[start:i], upperMap)
+			continue
+		}
+
+		// 2. Block comment (/*...*/): ignore apostrophes inside comments, still rewrite owner identifiers.
+		if s[i] == '/' && i+1 < n && s[i+1] == '*' {
+			start := i
+			i += 2
+			for i+1 < n && !(s[i] == '*' && s[i+1] == '/') {
+				i++
+			}
+			if i+1 < n {
+				i += 2
+			} else {
+				i = n
+			}
+			rewriteIdentsInSpan(&b, s[start:i], upperMap)
+			continue
+		}
+
+		// 3. Oracle alternative quoting literal: q'<delim>...<closing_delim>' (skip verbatim).
+		if (s[i] == 'q' || s[i] == 'Q') && i+2 < n && s[i+1] == '\'' && (i == 0 || !isIdentByte(s[i-1])) {
+			start := i
+			closeDelim := qQuoteClosingDelim(s[i+2])
+			i += 3
+			for i+1 < n && !(s[i] == closeDelim && s[i+1] == '\'') {
+				i++
+			}
+			if i+1 < n {
+				i += 2
+			} else {
+				i = n
+			}
+			b.WriteString(s[start:i])
+			continue
+		}
+
+		// 4. Single-quoted SQL string literal ('...' with '' escapes): skip verbatim.
 		if s[i] == '\'' {
 			b.WriteByte(s[i])
 			i++
@@ -82,7 +162,7 @@ func replaceOwnerIdentifiers(s string, ownerAliases map[string]string) string {
 			continue
 		}
 
-		// Identifier token bounded by non-identifier bytes.
+		// 5. Identifier token bounded by non-identifier bytes.
 		if isIdentByte(s[i]) {
 			start := i
 			for i < n && isIdentByte(s[i]) {

@@ -28,3 +28,17 @@ func TestReplaceOwnerIdentifierBoundaries(t *testing.T) {
 		t.Fatalf("boundary replacement mismatch:\ngot:  %s\nwant: %s", got, want)
 	}
 }
+
+func TestReplaceOwnerHandlesCommentsAndQQuotedLiterals(t *testing.T) {
+	aliases := map[string]string{"F12SAR": "SAR"}
+	in := "-- don't touch 'quoted' here, ref F12SAR.LOT\n" +
+		"/* it's a comment on F12SAR.STEP */\n" +
+		"SELECT q'[don't rewrite F12SAR here]', 'F12SAR' FROM F12SAR.LOT"
+	got := NormalizeSourceText(in, aliases, true, false)
+	want := "-- don't touch 'quoted' here, ref {{OWNER:SAR}}.LOT\n" +
+		"/* it's a comment on {{OWNER:SAR}}.STEP */\n" +
+		"SELECT q'[don't rewrite F12SAR here]', 'F12SAR' FROM {{OWNER:SAR}}.LOT"
+	if got != want {
+		t.Fatalf("comment/q-quote rewrite mismatch:\ngot:\n%s\nwant:\n%s", got, want)
+	}
+}

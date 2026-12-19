@@ -152,11 +152,10 @@ func (r *Runner) Run(ctx context.Context) (int64, int, error) {
 			successCount, len(enabledDBs), r.cfg.OracleDefaults.MinSuccessRatio, strings.Join(failedDBs, ","))
 	}
 
-	if err := r.store.FinalizeSnapshotRun(ctx, runID, finalStatus, successCount, failedCount, finishedAt, notes); err != nil {
-		return runID, ExitFailed, err
-	}
-
 	if finalStatus == model.RunFailed {
+		if err := r.store.FinalizeSnapshotRun(ctx, runID, model.RunFailed, successCount, failedCount, finishedAt, notes); err != nil {
+			return runID, ExitFailed, err
+		}
 		r.logger.Error("snapshot run below min_success_ratio; skipping diff",
 			"run_id", runID, "success_dbs", successCount, "total_dbs", len(enabledDBs), "failed", failedDBs)
 		return runID, ExitFailed, nil
@@ -170,10 +169,18 @@ func (r *Runner) Run(ctx context.Context) (int64, int, error) {
 		DBLogicalToActual:   dbLogicalToActual,
 	})
 	if err != nil {
+		failNote := fmt.Sprintf("diff failed: %v", err)
+		_ = r.store.FinalizeSnapshotRun(ctx, runID, model.RunFailed, successCount, failedCount, time.Now().UTC(), failNote)
 		return runID, ExitFailed, fmt.Errorf("diff compare run %d: %w", runID, err)
 	}
 
 	if _, err := r.store.SaveComparison(ctx, runID, r.cfg.GroupName, finalStatus, startedAt, compRes, true, notes); err != nil {
+		failNote := fmt.Sprintf("save comparison failed: %v", err)
+		_ = r.store.FinalizeSnapshotRun(ctx, runID, model.RunFailed, successCount, failedCount, time.Now().UTC(), failNote)
+		return runID, ExitFailed, err
+	}
+
+	if err := r.store.FinalizeSnapshotRun(ctx, runID, finalStatus, successCount, failedCount, time.Now().UTC(), notes); err != nil {
 		return runID, ExitFailed, err
 	}
 
@@ -219,11 +226,17 @@ func (r *Runner) Recompare(ctx context.Context, opts RecompareOptions) ([]int64,
 		targetRunIDs = []int64{id}
 	}
 
-	compIDs := make([]int64, 0, len(targetRunIDs))
+	type pendingComp struct {
+		runID      int64
+		runStatus  model.RunStatus
+		capturedAt time.Time
+		res        *model.ComparisonResult
+	}
+	pending := make([]pendingComp, 0, len(targetRunIDs))
 	for _, reqID := range targetRunIDs {
 		runID, runStatus, capturedAt, healthyDBs, l2a, objs, err := r.store.LoadSnapshotForRecompare(ctx, r.cfg.GroupName, reqID)
 		if err != nil {
-			return compIDs, err
+			return nil, err
 		}
 		// Re-apply current ignore_rules to all loaded objects.
 		for i := range objs {
@@ -238,11 +251,15 @@ func (r *Runner) Recompare(ctx context.Context, opts RecompareOptions) ([]int64,
 			DBLogicalToActual:   l2a,
 		})
 		if err != nil {
-			return compIDs, fmt.Errorf("recompare run %d: %w", runID, err)
+			return nil, fmt.Errorf("recompare run %d: %w", runID, err)
 		}
+		pending = append(pending, pendingComp{runID: runID, runStatus: runStatus, capturedAt: capturedAt, res: res})
+	}
 
-		note := fmt.Sprintf("recompare baseline=%s promote=%v", opts.Baseline, opts.PromotePrimary)
-		compID, err := r.store.SaveComparison(ctx, runID, r.cfg.GroupName, runStatus, capturedAt, res, opts.PromotePrimary, note)
+	note := fmt.Sprintf("recompare baseline=%s promote=%v", opts.Baseline, opts.PromotePrimary)
+	compIDs := make([]int64, 0, len(pending))
+	for _, p := range pending {
+		compID, err := r.store.SaveComparison(ctx, p.runID, r.cfg.GroupName, p.runStatus, p.capturedAt, p.res, opts.PromotePrimary, note)
 		if err != nil {
 			return compIDs, err
 		}

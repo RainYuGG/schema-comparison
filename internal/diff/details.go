@@ -1,10 +1,13 @@
 package diff
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"sort"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/pmezard/go-difflib/difflib"
 
@@ -35,7 +38,7 @@ func BuildDetails(
 	add := func(kind, item string, action model.DiffAction, refVal, otherVal string) {
 		details = append(details, model.DiffDetailRow{
 			DetailKind:      kind,
-			ItemName:        item,
+			ItemName:        capItemName(item, 256),
 			DiffAction:      action,
 			RefLabel:        refLabel,
 			RefValue:        refVal,
@@ -131,24 +134,25 @@ func BuildDetails(
 		if a.PartitioningType != b.PartitioningType {
 			add("PARTITION_ATTR", "PARTITIONING_TYPE", model.ActionMismatch, a.PartitioningType, b.PartitioningType)
 		}
-		aParts := make(map[string]normalize.CanonicalPartition, len(a.Partitions))
+		// Group partitions by LogicalKey into slices so HASH partitions colliding on "~AUTO:" are diffed accurately.
+		aParts := make(map[string][]normalize.CanonicalPartition)
 		for _, p := range a.Partitions {
-			aParts[p.LogicalKey] = p
+			aParts[p.LogicalKey] = append(aParts[p.LogicalKey], p)
 		}
-		bParts := make(map[string]normalize.CanonicalPartition, len(b.Partitions))
+		bParts := make(map[string][]normalize.CanonicalPartition)
 		for _, p := range b.Partitions {
-			bParts[p.LogicalKey] = p
+			bParts[p.LogicalKey] = append(bParts[p.LogicalKey], p)
 		}
 		for _, k := range unionSortedKeys(aParts, bParts) {
 			pa, okA := aParts[k]
 			pb, okB := bParts[k]
 			switch {
 			case okA && !okB:
-				add("PARTITION", k, model.ActionMissing, formatPartition(pa), "ABSENT")
+				add("PARTITION", k, model.ActionMissing, formatPartitionList(pa), "ABSENT")
 			case !okA && okB:
-				add("PARTITION", k, model.ActionExtra, "ABSENT", formatPartition(pb))
+				add("PARTITION", k, model.ActionExtra, "ABSENT", formatPartitionList(pb))
 			default:
-				fa, fb := formatPartition(pa), formatPartition(pb)
+				fa, fb := formatPartitionList(pa), formatPartitionList(pb)
 				if fa != fb {
 					add("PARTITION", k, model.ActionMismatch, fa, fb)
 				}
@@ -172,6 +176,7 @@ func BuildDetails(
 		diffAttr("INDEX_TYPE", a.IndexType, b.IndexType)
 		diffAttr("UNIQUENESS", a.Uniqueness, b.Uniqueness)
 		diffAttr("COMPRESSION", a.Compression, b.Compression)
+		diffAttr("PREFIX_LENGTH", formatOptInt(a.PrefixLength), formatOptInt(b.PrefixLength))
 		diffAttr("PARTITIONED", a.Partitioned, b.Partitioned)
 		diffAttr("VISIBILITY", a.Visibility, b.Visibility)
 		diffAttr("TABLESPACE", a.Tablespace, b.Tablespace)
@@ -287,7 +292,10 @@ func BuildDetails(
 		pairs := [][3]string{
 			{"TRIGGER_TYPE", a.TriggerType, b.TriggerType},
 			{"TRIGGERING_EVENT", a.TriggeringEvent, b.TriggeringEvent},
+			{"BASE_OBJECT_TYPE", a.BaseObjectType, b.BaseObjectType},
 			{"TABLE", a.TableOwner + "." + a.TableName, b.TableOwner + "." + b.TableName},
+			{"COLUMN_NAME", a.ColumnName, b.ColumnName},
+			{"REFERENCING_NAMES", a.ReferencingNames, b.ReferencingNames},
 			{"STATUS", a.Status, b.Status},
 			{"WHEN_CLAUSE", a.WhenClause, b.WhenClause},
 			{"DESCRIPTION", a.Description, b.Description},
@@ -335,9 +343,33 @@ func buildUnifiedDiff(refLabel, refText, otherLabel, otherText string, maxBytes 
 		return fmt.Sprintf("(unified diff error: %v)", err)
 	}
 	if len(text) > maxBytes {
-		return text[:maxBytes] + "\n... (truncated; full canonical source stored in object_definitions)"
+		cut := maxBytes
+		for cut > 0 && !utf8.RuneStart(text[cut]) {
+			cut--
+		}
+		for cut > 0 && !utf8.ValidString(text[:cut]) {
+			cut--
+		}
+		return text[:cut] + "\n... (truncated; full canonical source stored in object_definitions)"
 	}
 	return strings.TrimRight(text, "\n")
+}
+
+func capItemName(s string, maxRunes int) string {
+	runes := []rune(s)
+	if len(runes) <= maxRunes {
+		return s
+	}
+	sum := sha256.Sum256([]byte(s))
+	suffix := "..." + hex.EncodeToString(sum[:4]) // 11 chars
+	return string(runes[:maxRunes-len(suffix)]) + suffix
+}
+
+func formatOptInt(p *int) string {
+	if p == nil {
+		return ""
+	}
+	return fmt.Sprintf("%d", *p)
 }
 
 func summarizeDetails(details []model.DiffDetailRow) string {
@@ -377,6 +409,9 @@ func unionSortedKeys[V any](a, b map[string]V) []string {
 
 func formatColumn(c normalize.CanonicalTableColumn) string {
 	dt := c.DataType
+	if c.DataTypeOwner != "" {
+		dt = c.DataTypeOwner + "." + dt
+	}
 	if c.DataPrecision != nil {
 		if c.DataScale != nil {
 			dt = fmt.Sprintf("%s(%d,%d)", dt, *c.DataPrecision, *c.DataScale)
@@ -419,7 +454,11 @@ func formatColumn(c normalize.CanonicalTableColumn) string {
 func formatConstraint(c normalize.CanonicalConstraint) string {
 	base := fmt.Sprintf("%s(%s) %s", c.Type, strings.Join(c.Columns, ","), c.Status)
 	if c.Type == "R" {
-		base += fmt.Sprintf(" -> %s.%s(%s) %s", c.ROwner, c.RTableName, strings.Join(c.RColumns, ","), c.DeleteRule)
+		if c.RTableName == "" && c.RConstraintName != "" {
+			base += fmt.Sprintf(" -> %s.%s %s", c.ROwner, c.RConstraintName, c.DeleteRule)
+		} else {
+			base += fmt.Sprintf(" -> %s.%s(%s) %s", c.ROwner, c.RTableName, strings.Join(c.RColumns, ","), c.DeleteRule)
+		}
 	}
 	if c.SearchCondition != "" {
 		base += " CHECK(" + c.SearchCondition + ")"
@@ -444,6 +483,17 @@ func formatPartition(p normalize.CanonicalPartition) string {
 		subs = append(subs, sp.LogicalKey+"="+sp.HighValue)
 	}
 	return fmt.Sprintf("HIGH_VALUE=%s SUBPARTITIONS=[%s]", p.HighValue, strings.Join(subs, ";"))
+}
+
+func formatPartitionList(ps []normalize.CanonicalPartition) string {
+	if len(ps) == 1 {
+		return formatPartition(ps[0])
+	}
+	parts := make([]string, len(ps))
+	for i, p := range ps {
+		parts[i] = formatPartition(p)
+	}
+	return fmt.Sprintf("COUNT=%d [%s]", len(ps), strings.Join(parts, "; "))
 }
 
 func formatIndexCols(cols []normalize.CanonicalIndexColumn) string {

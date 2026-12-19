@@ -108,9 +108,11 @@
             "mode": "absolute",
             "steps": [
               { "color": "green", "value": null },
-              { "color": "yellow", "value": 1 }
+              { "color": "yellow", "value": 1 },
+              { "color": "red", "value": 5 }
             ]
-          }
+          },
+          "unit": "short"
         },
         "overrides": []
       },
@@ -120,7 +122,8 @@
         "colorMode": "background",
         "graphMode": "none",
         "justifyMode": "center",
-        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "/^health$/", "values": false }
+        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "/^failed_dbs$/", "values": false },
+        "textMode": "value_and_name"
       },
       "targets": [
         {
@@ -128,11 +131,11 @@
           "editorMode": "code",
           "format": "table",
           "rawQuery": true,
-          "rawSql": "SELECT CONCAT(sr.success_dbs, '/', sr.total_dbs, ' (', sr.status, ')') AS health, sr.failed_dbs FROM comparison_runs cr INNER JOIN snapshot_runs sr ON sr.run_id = cr.run_id WHERE cr.comparison_id = $comparison_id",
+          "rawSql": "SELECT sr.failed_dbs, sr.success_dbs, sr.total_dbs, sr.status, COALESCE(sr.notes, '') AS notes FROM comparison_runs cr INNER JOIN snapshot_runs sr ON sr.run_id = cr.run_id WHERE cr.comparison_id = $comparison_id",
           "refId": "A"
         }
       ],
-      "title": "本次收集健康度 (DBs OK / Total)",
+      "title": "本次收集失敗 DB 數 (0=全數成功, >0=PARTIAL 警示)",
       "type": "stat"
     },
     {

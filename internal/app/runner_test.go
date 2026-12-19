@@ -262,3 +262,48 @@ func TestRunnerRecompareLatestAndAllReappliesIgnoreRulesWithoutOracle(t *testing
 		t.Fatalf("Recompare(all, promote) = (%v, %v)", idsAll, err)
 	}
 }
+
+func TestRunnerFixedBaselineFailedMarksSnapshotRunFailed(t *testing.T) {
+	cfg := makeRunnerConfig(10, 0.90, nil)
+	cfg.Comparison.BaselineMode = model.BaselineFixedDB
+	cfg.Comparison.BaselineDB = "DB01"
+	st := newFakeStore()
+	// Only DB01 (the fixed baseline!) fails -> 9/10 >= 0.90, but FIXED_DB diff cannot run!
+	ext := &fakeExtractor{failDBs: map[string]error{"DB01": errors.New("baseline down")}}
+	r, err := NewRunner(cfg, ext, st, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatalf("NewRunner: %v", err)
+	}
+	_, code, _ := r.Run(context.Background())
+	if code != ExitFailed {
+		t.Fatalf("expected ExitFailed when fixed baseline_db fails, got %d", code)
+	}
+	if st.finalStatus != model.RunFailed {
+		t.Fatalf("snapshot_runs must be finalized as FAILED (not PARTIAL with 0 comparisons), got %s", st.finalStatus)
+	}
+}
+
+func TestRunnerRecompareAllValidatesBaselineBeforePromoting(t *testing.T) {
+	cfg := makeRunnerConfig(3, 0.50, nil)
+	st := newFakeStore()
+	// Run 1: DB01 failed (only DB02, DB03 healthy)
+	r1, _ := NewRunner(cfg, &fakeExtractor{failDBs: map[string]error{"DB01": errors.New("down")}}, st, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if _, _, err := r1.Run(context.Background()); err != nil {
+		t.Fatalf("run 1: %v", err)
+	}
+	// Run 2: all 3 healthy
+	r2, _ := NewRunner(cfg, &fakeExtractor{}, st, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if _, _, err := r2.Run(context.Background()); err != nil {
+		t.Fatalf("run 2: %v", err)
+	}
+	compsBefore := len(st.savedComps)
+
+	// Recompare --run-id all --baseline DB01 --promote-primary must fail BEFORE promoting run 2!
+	_, err := r2.Recompare(context.Background(), RecompareOptions{RunID: "all", Baseline: "DB01", PromotePrimary: true})
+	if err == nil {
+		t.Fatalf("expected error when run 1 lacks baseline DB01")
+	}
+	if len(st.savedComps) != compsBefore {
+		t.Fatalf("Recompare --all --promote-primary partially promoted %d runs before failing!", len(st.savedComps)-compsBefore)
+	}
+}
