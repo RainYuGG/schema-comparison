@@ -16,7 +16,7 @@ import (
 	"github.com/go-sql-driver/mysql"
 )
 
-const usage = "schema-comparison {validate|run|cleanup} [--config config.yaml] [--group NAME]"
+const usage = "schema-comparison {validate|run|cleanup|serve} [--config config.yaml] [--group NAME] [--listen 127.0.0.1:8080]"
 
 func main() {
 	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stderr, nil)))
@@ -34,7 +34,7 @@ func execute(ctx context.Context, args []string) error {
 	}
 	cmd := args[0]
 	switch cmd {
-	case "validate", "run", "cleanup":
+	case "validate", "run", "cleanup", "serve":
 	case "--help", "-h", "help":
 		fmt.Println(usage)
 		return nil
@@ -45,12 +45,19 @@ func execute(ctx context.Context, args []string) error {
 	f.SetOutput(io.Discard)
 	file := f.String("config", "config.yaml", "configuration file")
 	group := f.String("group", "", "only this peer group")
-	if err := f.Parse(args[1:]); err != nil || f.NArg() != 0 || (cmd == "cleanup" && *group != "") {
+	listen := "127.0.0.1:8080"
+	if cmd == "serve" {
+		f.StringVar(&listen, "listen", listen, "Explorer HTTP address")
+	}
+	if err := f.Parse(args[1:]); err != nil || f.NArg() != 0 || ((cmd == "cleanup" || cmd == "serve") && *group != "") {
 		return errors.New(usage)
 	}
 	cfg, err := loadConfig(*file)
 	if err != nil {
 		return err
+	}
+	if cmd == "serve" {
+		return serve(ctx, cfg, listen)
 	}
 	if *group != "" {
 		found := false

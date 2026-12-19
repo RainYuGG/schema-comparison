@@ -36,3 +36,7 @@ go.work.sum
 # Local collector configuration and build
 /config.yaml
 /schema-comparison
+
+/web/node_modules/
+/web/static/dist/
+/web/coverage/
