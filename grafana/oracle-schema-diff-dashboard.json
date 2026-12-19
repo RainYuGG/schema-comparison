@@ -1,0 +1,497 @@
+{
+  "annotations": {
+    "list": [
+      {
+        "builtIn": 1,
+        "datasource": { "type": "grafana", "uid": "-- Grafana --" },
+        "enable": true,
+        "hide": true,
+        "iconColor": "rgba(0, 211, 255, 1)",
+        "name": "Annotations & Alerts",
+        "type": "dashboard"
+      }
+    ]
+  },
+  "editable": true,
+  "fiscalYearStartMonth": 0,
+  "graphTooltip": 1,
+  "id": null,
+  "links": [],
+  "panels": [
+    {
+      "collapsed": false,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 0 },
+      "id": 100,
+      "title": "1. 收斂總覽與收集健康度 (Overview & Health)",
+      "type": "row"
+    },
+    {
+      "datasource": { "type": "mysql", "uid": "${datasource}" },
+      "fieldConfig": {
+        "defaults": {
+          "color": { "mode": "thresholds" },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "orange", "value": 1 },
+              { "color": "red", "value": 50 }
+            ]
+          },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": { "h": 4, "w": 6, "x": 0, "y": 1 },
+      "id": 101,
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }
+      },
+      "targets": [
+        {
+          "datasource": { "type": "mysql", "uid": "${datasource}" },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT COALESCE(SUM(divergent_objects), 0) AS total_divergent FROM diff_summary WHERE comparison_id = $comparison_id AND db_name = 'ALL' AND object_type IN ($object_type)",
+          "refId": "A"
+        }
+      ],
+      "title": "剩餘差異物件總數 (Divergent Objects)",
+      "type": "stat"
+    },
+    {
+      "datasource": { "type": "mysql", "uid": "${datasource}" },
+      "fieldConfig": {
+        "defaults": {
+          "color": { "mode": "thresholds" },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "blue", "value": null }
+            ]
+          },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": { "h": 4, "w": 6, "x": 6, "y": 1 },
+      "id": 102,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }
+      },
+      "targets": [
+        {
+          "datasource": { "type": "mysql", "uid": "${datasource}" },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT COALESCE(SUM(matched_objects), 0) AS matched, COALESCE(SUM(ignored_objects), 0) AS ignored FROM diff_summary WHERE comparison_id = $comparison_id AND db_name = 'ALL' AND object_type IN ($object_type)",
+          "refId": "A"
+        }
+      ],
+      "title": "已一致 / 忽略物件數 (Matched / Ignored)",
+      "type": "stat"
+    },
+    {
+      "datasource": { "type": "mysql", "uid": "${datasource}" },
+      "fieldConfig": {
+        "defaults": {
+          "color": { "mode": "thresholds" },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "yellow", "value": 1 }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "gridPos": { "h": 4, "w": 6, "x": 12, "y": 1 },
+      "id": 103,
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "/^health$/", "values": false }
+      },
+      "targets": [
+        {
+          "datasource": { "type": "mysql", "uid": "${datasource}" },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT CONCAT(sr.success_dbs, '/', sr.total_dbs, ' (', sr.status, ')') AS health, sr.failed_dbs FROM comparison_runs cr INNER JOIN snapshot_runs sr ON sr.run_id = cr.run_id WHERE cr.comparison_id = $comparison_id",
+          "refId": "A"
+        }
+      ],
+      "title": "本次收集健康度 (DBs OK / Total)",
+      "type": "stat"
+    },
+    {
+      "datasource": { "type": "mysql", "uid": "${datasource}" },
+      "fieldConfig": { "defaults": {}, "overrides": [] },
+      "gridPos": { "h": 4, "w": 6, "x": 18, "y": 1 },
+      "id": 104,
+      "options": { "showHeader": true },
+      "targets": [
+        {
+          "datasource": { "type": "mysql", "uid": "${datasource}" },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT object_type, divergent_objects AS divergent, missing_objects AS missing, extra_objects AS extra, diff_objects AS diff, missing_and_diff_objects AS miss_diff FROM diff_summary WHERE comparison_id = $comparison_id AND db_name = 'ALL' AND object_type IN ($object_type) ORDER BY divergent_objects DESC, object_type",
+          "refId": "A"
+        }
+      ],
+      "title": "各類型剩餘差異 (By 9 Object Types)",
+      "type": "table"
+    },
+    {
+      "collapsed": false,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 5 },
+      "id": 200,
+      "title": "2. 分批修補收斂曲線 (Convergence Burndown)",
+      "type": "row"
+    },
+    {
+      "datasource": { "type": "mysql", "uid": "${datasource}" },
+      "fieldConfig": {
+        "defaults": {
+          "custom": { "drawStyle": "line", "fillOpacity": 12, "lineWidth": 2, "showPoints": "always" },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 6 },
+      "id": 201,
+      "options": { "legend": { "displayMode": "table", "placement": "bottom", "showLegend": true } },
+      "targets": [
+        {
+          "datasource": { "type": "mysql", "uid": "${datasource}" },
+          "editorMode": "code",
+          "format": "time_series",
+          "rawQuery": true,
+          "rawSql": "SELECT ds.captured_at AS time, ds.object_type AS metric, ds.divergent_objects AS value FROM diff_summary ds INNER JOIN comparison_runs cr ON cr.comparison_id = ds.comparison_id WHERE cr.is_primary = 1 AND ds.group_name = '$group_name' AND ds.db_name = 'ALL' AND ds.run_status IN ($run_status) AND ds.object_type IN ($object_type) AND $__timeFilter(ds.captured_at) ORDER BY ds.captured_at",
+          "refId": "A"
+        }
+      ],
+      "title": "全域差異收斂趨勢 — 依物件類型 (Burndown by Object Type)",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "mysql", "uid": "${datasource}" },
+      "fieldConfig": {
+        "defaults": {
+          "custom": { "drawStyle": "line", "fillOpacity": 8, "lineWidth": 2, "showPoints": "auto" },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 6 },
+      "id": 202,
+      "options": { "legend": { "displayMode": "table", "placement": "bottom", "showLegend": true } },
+      "targets": [
+        {
+          "datasource": { "type": "mysql", "uid": "${datasource}" },
+          "editorMode": "code",
+          "format": "time_series",
+          "rawQuery": true,
+          "rawSql": "SELECT ds.captured_at AS time, ds.db_name AS metric, SUM(ds.divergent_objects) AS value FROM diff_summary ds INNER JOIN comparison_runs cr ON cr.comparison_id = ds.comparison_id WHERE cr.is_primary = 1 AND ds.group_name = '$group_name' AND ds.db_name != 'ALL' AND ds.db_name IN ($db_name) AND ds.run_status IN ($run_status) AND ds.object_type IN ($object_type) AND $__timeFilter(ds.captured_at) GROUP BY ds.captured_at, ds.db_name ORDER BY ds.captured_at",
+          "refId": "A"
+        }
+      ],
+      "title": "各 DB 差異收斂趨勢 (Burndown by DB)",
+      "type": "timeseries"
+    },
+    {
+      "collapsed": false,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 14 },
+      "id": 300,
+      "title": "3. N-way 全景差異總表 (Panoramic Object Diff Matrix)",
+      "type": "row"
+    },
+    {
+      "datasource": { "type": "mysql", "uid": "${datasource}" },
+      "fieldConfig": {
+        "defaults": { "custom": { "align": "auto", "filterable": true } },
+        "overrides": [
+          {
+            "matcher": { "id": "byName", "options": "matrix_summary" },
+            "properties": [{ "id": "custom.width", "value": 360 }]
+          },
+          {
+            "matcher": { "id": "byName", "options": "diff_brief" },
+            "properties": [{ "id": "custom.width", "value": 360 }]
+          }
+        ]
+      },
+      "gridPos": { "h": 10, "w": 24, "x": 0, "y": 15 },
+      "id": 301,
+      "options": { "showHeader": true, "sortBy": [{ "desc": true, "displayName": "variant_count" }] },
+      "targets": [
+        {
+          "datasource": { "type": "mysql", "uid": "${datasource}" },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT object_type, logical_owner, object_name, status, variant_count, present_db_count, missing_db_count, ref_label, matrix_summary, diff_brief FROM diff_objects WHERE comparison_id = $comparison_id AND status != 'MATCH' AND status IN ($status) AND logical_owner IN ($owner) AND object_type IN ($object_type) ORDER BY object_type, logical_owner, object_name",
+          "refId": "A"
+        }
+      ],
+      "title": "N-way 差異物件總表 (Non-Matching Objects)",
+      "type": "table"
+    },
+    {
+      "collapsed": false,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 25 },
+      "id": 400,
+      "title": "4. 可落地細項差異 & 單庫修補工作表 (SQL Writing & Per-DB Worklist)",
+      "type": "row"
+    },
+    {
+      "datasource": { "type": "mysql", "uid": "${datasource}" },
+      "fieldConfig": {
+        "defaults": { "custom": { "align": "auto", "filterable": true } },
+        "overrides": [
+          {
+            "matcher": { "id": "byName", "options": "ref_value" },
+            "properties": [{ "id": "custom.width", "value": 260 }]
+          },
+          {
+            "matcher": { "id": "byName", "options": "other_value" },
+            "properties": [{ "id": "custom.width", "value": 360 }]
+          }
+        ]
+      },
+      "gridPos": { "h": 11, "w": 24, "x": 0, "y": 26 },
+      "id": 401,
+      "options": { "showHeader": true },
+      "targets": [
+        {
+          "datasource": { "type": "mysql", "uid": "${datasource}" },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT d.object_type, d.logical_owner, d.object_name, d.detail_kind, d.item_name, d.diff_action, d.ref_label, d.ref_value, d.other_label, d.other_value, d.affected_db_count, d.affected_dbs FROM diff_details d WHERE d.comparison_id = $comparison_id AND d.logical_owner IN ($owner) AND d.object_type IN ($object_type) AND EXISTS (SELECT 1 FROM diff_object_variants v WHERE v.comparison_id = d.comparison_id AND v.object_type = d.object_type AND v.logical_owner = d.logical_owner AND v.object_name = d.object_name AND v.db_name IN ($db_name) AND FIND_IN_SET(v.db_name, d.affected_dbs) > 0) ORDER BY d.object_type, d.logical_owner, d.object_name, d.detail_kind, d.item_name",
+          "refId": "A"
+        }
+      ],
+      "title": "細項差異明細 (Actionable Column / Index / Partition / Priv / Source Diffs)",
+      "type": "table"
+    },
+    {
+      "datasource": { "type": "mysql", "uid": "${datasource}" },
+      "fieldConfig": { "defaults": { "custom": { "filterable": true } }, "overrides": [] },
+      "gridPos": { "h": 10, "w": 24, "x": 0, "y": 37 },
+      "id": 402,
+      "options": { "showHeader": true },
+      "targets": [
+        {
+          "datasource": { "type": "mysql", "uid": "${datasource}" },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT v.db_name, v.actual_owner, v.logical_owner, v.object_type, v.object_name, v.variant_label, o.status, o.ref_label, o.diff_brief, o.matrix_summary FROM diff_object_variants v INNER JOIN diff_objects o ON o.comparison_id = v.comparison_id AND o.object_type = v.object_type AND o.logical_owner = v.logical_owner AND o.object_name = v.object_name WHERE v.comparison_id = $comparison_id AND v.is_divergent = 1 AND v.db_name IN ($db_name) AND v.logical_owner IN ($owner) AND v.object_type IN ($object_type) AND o.status IN ($status) ORDER BY v.db_name, v.object_type, v.actual_owner, v.object_name",
+          "refId": "A"
+        }
+      ],
+      "title": "單庫修補工作表 (Per-DB Repair Worklist with Real actual_owner)",
+      "type": "table"
+    },
+    {
+      "collapsed": false,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 47 },
+      "id": 500,
+      "title": "5. 40+ 台線上 Oracle 19c 抽取監控 (Collector Health & Impact)",
+      "type": "row"
+    },
+    {
+      "datasource": { "type": "mysql", "uid": "${datasource}" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "yellow", "value": 30000 },
+              { "color": "red", "value": 120000 }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 48 },
+      "id": 501,
+      "options": { "displayMode": "gradient", "orientation": "horizontal" },
+      "targets": [
+        {
+          "datasource": { "type": "mysql", "uid": "${datasource}" },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT d.db_name, d.duration_ms FROM snapshot_db_runs d INNER JOIN comparison_runs cr ON cr.run_id = d.run_id WHERE cr.comparison_id = $comparison_id ORDER BY d.duration_ms DESC",
+          "refId": "A"
+        }
+      ],
+      "title": "各 Oracle DB 抽取耗時 (Duration ms)",
+      "type": "bargauge"
+    },
+    {
+      "datasource": { "type": "mysql", "uid": "${datasource}" },
+      "fieldConfig": { "defaults": { "custom": { "filterable": true } }, "overrides": [] },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 48 },
+      "id": 502,
+      "options": { "showHeader": true },
+      "targets": [
+        {
+          "datasource": { "type": "mysql", "uid": "${datasource}" },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT d.db_name, d.status, d.duration_ms, d.object_count, d.started_at, d.finished_at, d.error_message FROM snapshot_db_runs d INNER JOIN comparison_runs cr ON cr.run_id = d.run_id WHERE cr.comparison_id = $comparison_id ORDER BY FIELD(d.status, 'FAILED', 'SUCCESS'), d.duration_ms DESC",
+          "refId": "A"
+        }
+      ],
+      "title": "各 Oracle DB 抽取狀態與錯誤紀錄",
+      "type": "table"
+    }
+  ],
+  "refresh": "",
+  "schemaVersion": 39,
+  "tags": ["oracle", "schema-diff", "mariadb"],
+  "templating": {
+    "list": [
+      {
+        "current": {},
+        "hide": 0,
+        "includeAll": false,
+        "label": "MariaDB Datasource",
+        "multi": false,
+        "name": "datasource",
+        "options": [],
+        "query": "mysql",
+        "refresh": 1,
+        "type": "datasource"
+      },
+      {
+        "current": { "selected": true, "text": "default", "value": "default" },
+        "datasource": { "type": "mysql", "uid": "${datasource}" },
+        "definition": "SELECT DISTINCT group_name FROM comparison_runs ORDER BY group_name",
+        "hide": 0,
+        "includeAll": false,
+        "label": "Group",
+        "multi": false,
+        "name": "group_name",
+        "query": "SELECT DISTINCT group_name FROM comparison_runs ORDER BY group_name",
+        "refresh": 1,
+        "type": "query"
+      },
+      {
+        "current": {},
+        "datasource": { "type": "mysql", "uid": "${datasource}" },
+        "definition": "SELECT comparison_id AS __value, CONCAT('#', comparison_id, ' (run ', run_id, ', ', baseline_mode, IF(baseline_db!='', CONCAT(':', baseline_db), ''), IF(is_primary=1, ', PRIMARY', ''), ')') AS __text FROM comparison_runs WHERE group_name = '$group_name' ORDER BY is_primary DESC, run_id DESC, comparison_id DESC LIMIT 50",
+        "hide": 0,
+        "includeAll": false,
+        "label": "Comparison",
+        "multi": false,
+        "name": "comparison_id",
+        "query": "SELECT comparison_id AS __value, CONCAT('#', comparison_id, ' (run ', run_id, ', ', baseline_mode, IF(baseline_db!='', CONCAT(':', baseline_db), ''), IF(is_primary=1, ', PRIMARY', ''), ')') AS __text FROM comparison_runs WHERE group_name = '$group_name' ORDER BY is_primary DESC, run_id DESC, comparison_id DESC LIMIT 50",
+        "refresh": 1,
+        "type": "query"
+      },
+      {
+        "current": { "selected": true, "text": ["SUCCESS", "PARTIAL"], "value": ["SUCCESS", "PARTIAL"] },
+        "hide": 0,
+        "includeAll": false,
+        "label": "Run Status",
+        "multi": true,
+        "name": "run_status",
+        "options": [
+          { "selected": true, "text": "SUCCESS", "value": "SUCCESS" },
+          { "selected": true, "text": "PARTIAL", "value": "PARTIAL" }
+        ],
+        "query": "SUCCESS,PARTIAL",
+        "type": "custom"
+      },
+      {
+        "allValue": null,
+        "current": { "selected": true, "text": ["All"], "value": ["$__all"] },
+        "datasource": { "type": "mysql", "uid": "${datasource}" },
+        "definition": "SELECT DISTINCT logical_owner FROM diff_objects WHERE comparison_id = $comparison_id ORDER BY logical_owner",
+        "hide": 0,
+        "includeAll": true,
+        "label": "Logical Owner",
+        "multi": true,
+        "name": "owner",
+        "query": "SELECT DISTINCT logical_owner FROM diff_objects WHERE comparison_id = $comparison_id ORDER BY logical_owner",
+        "refresh": 2,
+        "type": "query"
+      },
+      {
+        "current": { "selected": true, "text": ["All"], "value": ["$__all"] },
+        "hide": 0,
+        "includeAll": true,
+        "label": "Object Type",
+        "multi": true,
+        "name": "object_type",
+        "options": [
+          { "selected": true, "text": "TABLE", "value": "TABLE" },
+          { "selected": true, "text": "TABLE_PARTITION", "value": "TABLE_PARTITION" },
+          { "selected": true, "text": "INDEX", "value": "INDEX" },
+          { "selected": true, "text": "SYNONYM", "value": "SYNONYM" },
+          { "selected": true, "text": "TAB_PRIV", "value": "TAB_PRIV" },
+          { "selected": true, "text": "VIEW", "value": "VIEW" },
+          { "selected": true, "text": "SEQUENCE", "value": "SEQUENCE" },
+          { "selected": true, "text": "TRIGGER", "value": "TRIGGER" },
+          { "selected": true, "text": "PLSQL", "value": "PLSQL" }
+        ],
+        "query": "TABLE,TABLE_PARTITION,INDEX,SYNONYM,TAB_PRIV,VIEW,SEQUENCE,TRIGGER,PLSQL",
+        "type": "custom"
+      },
+      {
+        "current": { "selected": true, "text": ["All"], "value": ["$__all"] },
+        "datasource": { "type": "mysql", "uid": "${datasource}" },
+        "definition": "SELECT DISTINCT db_name FROM diff_object_variants WHERE comparison_id = $comparison_id ORDER BY db_name",
+        "hide": 0,
+        "includeAll": true,
+        "label": "Oracle DB",
+        "multi": true,
+        "name": "db_name",
+        "query": "SELECT DISTINCT db_name FROM diff_object_variants WHERE comparison_id = $comparison_id ORDER BY db_name",
+        "refresh": 2,
+        "type": "query"
+      },
+      {
+        "current": { "selected": true, "text": ["All"], "value": ["$__all"] },
+        "hide": 0,
+        "includeAll": true,
+        "label": "Diff Status",
+        "multi": true,
+        "name": "status",
+        "options": [
+          { "selected": true, "text": "MISSING", "value": "MISSING" },
+          { "selected": true, "text": "EXTRA", "value": "EXTRA" },
+          { "selected": true, "text": "DIFF", "value": "DIFF" },
+          { "selected": true, "text": "MISSING_AND_DIFF", "value": "MISSING_AND_DIFF" }
+        ],
+        "query": "MISSING,EXTRA,DIFF,MISSING_AND_DIFF",
+        "type": "custom"
+      }
+    ]
+  },
+  "time": { "from": "now-30d", "to": "now" },
+  "timepicker": {},
+  "timezone": "browser",
+  "title": "Oracle 19c Multi-DB Schema Diff & Convergence",
+  "uid": "oracle-schema-diff-v1",
+  "version": 1
+}
