@@ -2,21 +2,25 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"log/slog"
+	"net/http"
 	"os"
 	"os/signal"
 	"sort"
 	"strings"
 	"syscall"
 	"text/tabwriter"
+	"time"
 
 	"github.com/RainYuGG/schema-comparison/internal/app"
 	"github.com/RainYuGG/schema-comparison/internal/config"
 	"github.com/RainYuGG/schema-comparison/internal/oracle"
 	"github.com/RainYuGG/schema-comparison/internal/store"
+	"github.com/RainYuGG/schema-comparison/internal/web"
 )
 
 func main() {
@@ -44,6 +48,8 @@ func runCLI(args []string, stdout, stderr io.Writer) int {
 		return cmdRun(ctx, rest, stdout, stderr)
 	case "recompare":
 		return cmdRecompare(ctx, rest, stdout, stderr)
+	case "serve":
+		return cmdServe(ctx, rest, stdout, stderr)
 	case "-h", "--help", "help":
 		printUsage(stdout)
 		return app.ExitOK
@@ -66,7 +72,9 @@ Commands:
       Extract from Oracle 19c fleet, normalize, compute N-way diff, save to MariaDB, prune retention.
       Exit codes: 0=SUCCESS, 2=PARTIAL (healthy DBs compared; check failed DBs), 1=FAILED.
   recompare  -c <config.yaml> --run-id <latest|id|all> --baseline <majority|db_name> [--promote-primary]
-      Re-run diff purely from MariaDB snapshots (zero Oracle queries) with current ignore_rules.`)
+      Re-run diff purely from MariaDB snapshots (zero Oracle queries) with current ignore_rules.
+  serve      -c <config.yaml> [--addr :8080] [--log-format text|json]
+      Start lightweight read-only Table-centric Tree Diff Web UI reading MariaDB (supports Grafana Data Links).`)
 }
 
 func newLogger(w io.Writer, format string) *slog.Logger {
@@ -294,6 +302,79 @@ func cmdRecompare(ctx context.Context, args []string, stdout, stderr io.Writer) 
 	}
 	fmt.Fprintf(stdout, "recompare completed: comparison_ids=%v promote_primary=%v\n", compIDs, v.promotePrimary)
 	return app.ExitOK
+}
+
+type serveFlagValues struct {
+	configPath string
+	addr       string
+	logFormat  string
+}
+
+func parseServeFlags(args []string) (serveFlagValues, error) {
+	var v serveFlagValues
+	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	fs.StringVar(&v.configPath, "c", "", "path to config.yaml")
+	fs.StringVar(&v.addr, "addr", ":8080", "HTTP listen address")
+	fs.StringVar(&v.logFormat, "log-format", "text", "log format: text or json")
+	if err := fs.Parse(args); err != nil {
+		return v, err
+	}
+	if v.configPath == "" {
+		return v, fmt.Errorf("-c <config.yaml> is required")
+	}
+	return v, nil
+}
+
+func cmdServe(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	v, err := parseServeFlags(args)
+	if err != nil {
+		fmt.Fprintf(stderr, "error: %v\n", err)
+		return app.ExitFailed
+	}
+
+	logger := newLogger(stderr, v.logFormat)
+	cfg, err := config.Load(v.configPath)
+	if err != nil {
+		fmt.Fprintf(stderr, "config error: %v\n", err)
+		return app.ExitFailed
+	}
+	st, err := openStoreFromConfig(cfg, logger)
+	if err != nil {
+		fmt.Fprintf(stderr, "mariadb error: %v\n", err)
+		return app.ExitFailed
+	}
+	defer st.Close()
+
+	srv := &http.Server{
+		Addr:              v.addr,
+		Handler:           web.NewHandler(st, cfg.GroupName),
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       60 * time.Second,
+	}
+
+	errCh := make(chan error, 1)
+	go func() {
+		fmt.Fprintf(stdout, "schema-diff tree UI listening on %s (group=%s)\n", v.addr, cfg.GroupName)
+		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			errCh <- err
+		}
+		close(errCh)
+	}()
+
+	select {
+	case <-ctx.Done():
+		shutCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = srv.Shutdown(shutCtx)
+		return app.ExitOK
+	case err := <-errCh:
+		if err != nil {
+			fmt.Fprintf(stderr, "server error: %v\n", err)
+			return app.ExitFailed
+		}
+		return app.ExitOK
+	}
 }
 
 func formatOwnerMap(m map[string]string) string {

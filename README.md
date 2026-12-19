@@ -88,6 +88,16 @@ Re-evaluate diffs against a chosen golden baseline DB (or re-apply updated `igno
 ./schema-diff recompare -c config.yaml --run-id all --baseline F12 --promote-primary
 ```
 
+## Interactive Table-Centric Tree Diff UI (`serve`)
+
+Because Grafana tables are flat, `schema-diff` embeds a lightweight, zero-CDN read-only Web UI reading directly from MariaDB that groups each table's Columns, Constraints, Partitions, Indexes, Triggers, Synonyms, and Privileges into a collapsible tree (identical items collapsed by default, divergent branches expanded):
+
+```bash
+./schema-diff serve -c config.yaml --addr :8080
+```
+
+In Grafana's dashboard variable bar, set **Tree UI URL** (`$tree_ui_url`) to your `schema-diff serve` address (e.g. `http://report-host:8080`). Clicking any `object_name` in Grafana's Panoramic Matrix or Per-DB Repair Worklist will jump directly to that table's expanded diff tree (preserving `comparison_id`, `owner`, `table`, and `db` filters).
+
 ## Cron Deployment
 
 See `deploy/crontab.example` for a production-ready `flock`-guarded off-peak cron entry with exit-code `2` (`PARTIAL`) handling.

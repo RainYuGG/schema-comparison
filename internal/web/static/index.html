@@ -1,0 +1,295 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Oracle 19c Schema Diff Tree</title>
+<style>
+  :root {
+    --bg: #111217; --card: #181b1f; --card2: #1f2329; --border: #2c3235;
+    --text: #e6edf3; --muted: #8b949e; --accent: #5794f2;
+    --ok: #3fb950; --warn: #d29922; --err: #f85149; --extra: #a371f7;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--text); font-size: 13px; }
+  header { position: sticky; top: 0; z-index: 10; background: #14171c; border-bottom: 1px solid var(--border); padding: 10px 16px; display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+  header h1 { margin: 0; font-size: 15px; font-weight: 600; color: #fff; margin-right: 8px; }
+  select, input[type=text], button { background: var(--card2); color: var(--text); border: 1px solid var(--border); border-radius: 4px; padding: 5px 8px; font-size: 12px; }
+  button { cursor: pointer; }
+  button:hover { border-color: var(--accent); }
+  label.toggle { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); cursor: pointer; user-select: none; }
+  .meta-bar { padding: 8px 16px; background: var(--card); border-bottom: 1px solid var(--border); display: flex; flex-wrap: wrap; gap: 16px; font-size: 12px; color: var(--muted); }
+  .meta-bar strong { color: var(--text); }
+  main { padding: 14px 16px; max-width: 1500px; margin: 0 auto; }
+  .section-title { font-size: 13px; font-weight: 600; color: var(--muted); margin: 16px 0 8px; text-transform: uppercase; letter-spacing: 0.5px; }
+  details.table-card { background: var(--card); border: 1px solid var(--border); border-radius: 6px; margin-bottom: 8px; overflow: hidden; }
+  details.table-card.highlight { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+  details.table-card > summary { list-style: none; cursor: pointer; padding: 9px 12px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; background: var(--card2); }
+  details.table-card > summary::-webkit-details-marker { display: none; }
+  .caret { display: inline-block; width: 12px; color: var(--muted); }
+  details[open] > summary .caret::before { content: "▼"; }
+  details:not([open]) > summary .caret::before { content: "▶"; }
+  .tbl-name { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-weight: 600; font-size: 13px; }
+  .actual-owner { font-family: ui-monospace, monospace; font-size: 11px; color: #79c0ff; background: rgba(87,148,242,0.14); padding: 1px 6px; border-radius: 3px; }
+  .badge { font-size: 11px; font-weight: 600; padding: 1px 6px; border-radius: 3px; }
+  .b-MATCH { background: rgba(63,185,80,0.16); color: var(--ok); }
+  .b-DIFF { background: rgba(210,153,34,0.2); color: var(--warn); }
+  .b-MISSING, .b-MISSING_AND_DIFF { background: rgba(248,81,73,0.2); color: var(--err); }
+  .b-EXTRA { background: rgba(163,113,247,0.2); color: var(--extra); }
+  .matrix { color: var(--muted); font-family: ui-monospace, monospace; font-size: 11px; margin-left: auto; }
+  .tree-body { padding: 8px 14px 12px 24px; border-top: 1px solid var(--border); }
+  details.branch { margin: 4px 0; border-left: 2px solid var(--border); padding-left: 10px; }
+  details.branch.has-diff { border-left-color: var(--warn); }
+  details.branch > summary { list-style: none; cursor: pointer; padding: 4px 0; display: flex; align-items: center; gap: 8px; }
+  details.branch > summary::-webkit-details-marker { display: none; }
+  .matched-pill { color: var(--ok); font-size: 11px; }
+  .diff-pill { color: var(--warn); font-size: 11px; font-weight: 600; }
+  .matched-list { color: var(--muted); font-family: ui-monospace, monospace; font-size: 11px; padding: 4px 0 6px 18px; line-height: 1.6; }
+  .child-item { background: #14171c; border: 1px solid var(--border); border-radius: 4px; margin: 5px 0 5px 14px; padding: 7px 10px; }
+  .child-head { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 4px; }
+  .detail-table { width: 100%; border-collapse: collapse; margin-top: 4px; font-size: 12px; }
+  .detail-table th, .detail-table td { border: 1px solid var(--border); padding: 4px 7px; text-align: left; vertical-align: top; }
+  .detail-table th { background: var(--card2); color: var(--muted); font-weight: 500; }
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; word-break: break-word; }
+  .udiff { background: #0d1117; border: 1px solid var(--border); border-radius: 4px; padding: 6px 8px; font-family: ui-monospace, monospace; font-size: 11px; overflow-x: auto; margin-top: 4px; }
+  .udiff .del { color: #ffa198; background: rgba(248,81,73,0.15); display: block; }
+  .udiff .add { color: #7ee787; background: rgba(63,185,80,0.15); display: block; }
+  .udiff .hunk { color: #79c0ff; display: block; }
+  .empty { color: var(--muted); padding: 24px; text-align: center; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Oracle 19c Schema Diff Tree</h1>
+  <select id="compSelect" title="Comparison Run"></select>
+  <select id="ownerSelect" title="Logical Owner"><option value="">All Owners</option></select>
+  <select id="dbSelect" title="Oracle DB"><option value="">All DBs</option></select>
+  <input id="searchInput" type="text" placeholder="搜尋 Table / Object 名稱..." style="min-width:210px" />
+  <label class="toggle"><input id="onlyDiffChk" type="checkbox" checked /> 只顯示有差異</label>
+  <button id="expandAllBtn" type="button">展開差異</button>
+  <button id="collapseAllBtn" type="button">全部折疊</button>
+</header>
+<div class="meta-bar" id="metaBar">載入中...</div>
+<main id="app"></main>
+
+<script>
+const params = new URLSearchParams(window.location.search);
+let state = {
+  group: params.get("group") || "default",
+  comparisonId: params.get("comparison_id") || "",
+  owner: (params.get("owner") || "").toUpperCase(),
+  db: (params.get("db") || "").toUpperCase(),
+  search: params.get("table") || params.get("search") || "",
+  onlyDiff: params.get("only_diff") !== "0",
+  tree: null
+};
+
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+function renderUnifiedDiff(text) {
+  return '<div class="udiff">' + String(text).split("\n").map(line => {
+    if (line.startsWith("@@")) return '<span class="hunk">' + esc(line) + '</span>';
+    if (line.startsWith("-") && !line.startsWith("---")) return '<span class="del">' + esc(line) + '</span>';
+    if (line.startsWith("+") && !line.startsWith("+++")) return '<span class="add">' + esc(line) + '</span>';
+    return '<span>' + esc(line) + '</span>\n';
+  }).join("") + '</div>';
+}
+
+function renderDetails(details) {
+  if (!details || !details.length) return "";
+  const filtered = state.db ? details.filter(d => !d.affected_dbs || d.affected_dbs.length === 0 || d.affected_dbs.includes(state.db)) : details;
+  if (!filtered.length) return "";
+  let html = '<table class="detail-table"><thead><tr><th>Kind</th><th>Item</th><th>Action</th><th>Ref</th><th>Other / Diff</th><th>Affected DBs</th></tr></thead><tbody>';
+  for (const d of filtered) {
+    const otherCell = d.detail_kind === "SOURCE_DIFF" ? renderUnifiedDiff(d.other_value) : '<span class="mono">' + esc(d.other_value) + '</span>';
+    html += `<tr>
+      <td>${esc(d.detail_kind)}</td>
+      <td class="mono">${esc(d.item_name)}</td>
+      <td><span class="badge b-${esc(d.diff_action === 'MISMATCH' ? 'DIFF' : d.diff_action)}">${esc(d.diff_action)}</span></td>
+      <td class="mono">${esc(d.ref_label)}: ${esc(d.ref_value)}</td>
+      <td>${otherCell}</td>
+      <td class="mono">${d.affected_db_count} (${esc((d.affected_dbs || []).join(", "))})</td>
+    </tr>`;
+  }
+  return html + '</tbody></table>';
+}
+
+function renderBranch(title, branch) {
+  const matched = branch.matched_count || 0;
+  let divItems = branch.divergent_items || [];
+  if (state.db) {
+    divItems = divItems.filter(it => !it.affected_dbs || it.affected_dbs.length === 0 || it.affected_dbs.includes(state.db));
+  }
+  const divCount = divItems.length;
+  if (matched === 0 && divCount === 0) return "";
+  if (state.onlyDiff && divCount === 0) {
+    // Still render collapsed 1-line summary so user sees identical items are collapsed, not missing!
+    return `<details class="branch">
+      <summary><span class="caret"></span><strong>${esc(title)}</strong><span class="matched-pill">(${matched} 項一致 — 已折疊)</span></summary>
+      <div class="matched-list">${esc((branch.matched_names || []).join(", "))}</div>
+    </details>`;
+  }
+  const openAttr = divCount > 0 ? "open" : "";
+  let inner = "";
+  if (matched > 0) {
+    inner += `<details class="branch" style="border-left-color:#2c3235">
+      <summary><span class="caret"></span><span class="matched-pill">${matched} 項一致 — 已折疊（點此展開清單）</span></summary>
+      <div class="matched-list">${esc((branch.matched_names || []).join(", "))}</div>
+    </details>`;
+  }
+  for (const it of divItems) {
+    inner += `<div class="child-item">
+      <div class="child-head">
+        <span class="badge b-${esc(it.status)}">${esc(it.status)}</span>
+        <span class="mono"><strong>${esc(it.name)}</strong></span>
+        ${it.matrix_summary ? `<span class="matrix">${esc(it.matrix_summary)}</span>` : ""}
+      </div>
+      ${renderDetails(it.details)}
+    </div>`;
+  }
+  return `<details class="branch ${divCount > 0 ? 'has-diff' : ''}" ${openAttr}>
+    <summary>
+      <span class="caret"></span>
+      <strong>${esc(title)}</strong>
+      ${divCount > 0 ? `<span class="diff-pill">${divCount} 項差異</span>` : ""}
+      ${matched > 0 ? `<span class="matched-pill">(${matched} 項一致)</span>` : ""}
+    </summary>
+    ${inner}
+  </details>`;
+}
+
+function render() {
+  const tree = state.tree;
+  if (!tree) return;
+  const m = tree.meta;
+  document.getElementById("metaBar").innerHTML = `
+    <span>Group: <strong>${esc(m.group_name)}</strong></span>
+    <span>Comparison: <strong>#${m.comparison_id}</strong> (Run #${m.run_id}, ${esc(m.baseline_mode)}${m.baseline_db ? ':' + esc(m.baseline_db) : ''})</span>
+    <span>Health: <strong>${m.success_dbs}/${m.total_dbs} (${esc(m.run_status)})</strong></span>
+    <span>Tables: <strong>${(tree.tables || []).length}</strong></span>
+    <span>Standalone: <strong>${(tree.standalone || []).length}</strong></span>
+  `;
+
+  const q = state.search.trim().toUpperCase();
+  const tables = (tree.tables || []).filter(t => {
+    if (state.owner && t.logical_owner !== state.owner) return false;
+    if (state.onlyDiff && t.total_divergent === 0) return false;
+    if (state.db && !(t.affected_dbs || []).includes(state.db)) {
+      if (state.onlyDiff) return false;
+    }
+    if (q && !(`${t.logical_owner}.${t.table_name}`).toUpperCase().includes(q)) return false;
+    return true;
+  });
+
+  const standalone = (tree.standalone || []).filter(s => {
+    if (state.owner && s.key.logical_owner !== state.owner) return false;
+    if (state.onlyDiff && s.status === "MATCH") return false;
+    if (state.db && !(s.affected_dbs || []).includes(state.db) && state.onlyDiff) return false;
+    if (q && !(`${s.key.type} ${s.key.logical_owner}.${s.key.name}`).toUpperCase().includes(q)) return false;
+    return true;
+  });
+
+  let html = `<div class="section-title">Tables (${tables.length}) — 點擊展開欄位 / 約束 / 分區 / 索引 / Trigger / 權限</div>`;
+  if (!tables.length) {
+    html += `<div class="empty">目前篩選條件下沒有符合的 Table。</div>`;
+  }
+  for (const t of tables) {
+    const exactTarget = q && t.table_name.toUpperCase() === q;
+    const autoOpen = exactTarget || tables.length <= 3;
+    const actualOwnerBadge = state.db && t.per_db_owners && t.per_db_owners[state.db]
+      ? `<span class="actual-owner">${esc(state.db)} actual_owner: ${esc(t.per_db_owners[state.db])}</span>` : "";
+    const statusBadge = t.total_divergent > 0 ? `<span class="badge b-${esc(t.status === 'MATCH' ? 'DIFF' : t.status)}">${t.total_divergent} 項差異</span>` : `<span class="badge b-MATCH">MATCH</span>`;
+    html += `<details class="table-card ${exactTarget ? 'highlight' : ''}" ${autoOpen ? 'open' : ''}>
+      <summary>
+        <span class="caret"></span>
+        <span class="tbl-name">${esc(t.logical_owner)}.${esc(t.table_name)}</span>
+        ${actualOwnerBadge}
+        ${statusBadge}
+        <span class="matrix">${esc(t.matrix_summary || "")}</span>
+      </summary>
+      <div class="tree-body">
+        ${t.table_attrs && t.table_attrs.length ? renderDetails(t.table_attrs) : ""}
+        ${renderBranch("Columns", t.columns)}
+        ${renderBranch("Constraints", t.constraints)}
+        ${renderBranch("Partitions", t.partitions)}
+        ${renderBranch("Indexes", t.indexes)}
+        ${renderBranch("Triggers", t.triggers)}
+        ${renderBranch("Synonyms & Privileges", t.synonyms_and_privs)}
+      </div>
+    </details>`;
+  }
+
+  if (standalone.length) {
+    html += `<div class="section-title">Standalone Objects: Views / Sequences / PLSQL (${standalone.length})</div>`;
+    for (const s of standalone) {
+      const actualBadge = state.db && s.per_db_owners && s.per_db_owners[state.db]
+        ? `<span class="actual-owner">${esc(state.db)} actual_owner: ${esc(s.per_db_owners[state.db])}</span>` : "";
+      html += `<details class="table-card" ${standalone.length <= 3 ? 'open' : ''}>
+        <summary>
+          <span class="caret"></span>
+          <span class="badge b-${esc(s.status)}">${esc(s.status)}</span>
+          <span class="tbl-name">[${esc(s.key.type)}] ${esc(s.key.logical_owner)}.${esc(s.key.name)}</span>
+          ${actualBadge}
+          <span class="matrix">${esc(s.matrix_summary)}</span>
+        </summary>
+        <div class="tree-body">${renderDetails(s.details) || '<span class="matched-pill">所有健康 DB 完全一致</span>'}</div>
+      </details>`;
+    }
+  }
+  document.getElementById("app").innerHTML = html;
+}
+
+async function loadTree() {
+  const qs = new URLSearchParams({ group: state.group });
+  if (state.comparisonId) qs.set("comparison_id", state.comparisonId);
+  const res = await fetch("/api/tree?" + qs.toString());
+  const data = await res.json();
+  if (!res.ok) {
+    document.getElementById("app").innerHTML = `<div class="empty">載入失敗：${esc(data.error || res.statusText)}</div>`;
+    return;
+  }
+  state.tree = data;
+
+  const ownerSel = document.getElementById("ownerSelect");
+  ownerSel.innerHTML = '<option value="">All Owners</option>' + (data.owners || []).map(o => `<option value="${esc(o)}">${esc(o)}</option>`).join("");
+  ownerSel.value = state.owner;
+
+  const dbSel = document.getElementById("dbSelect");
+  dbSel.innerHTML = '<option value="">All DBs</option>' + (data.dbs || []).map(d => `<option value="${esc(d)}">${esc(d)}</option>`).join("");
+  dbSel.value = state.db;
+
+  render();
+}
+
+async function init() {
+  document.getElementById("searchInput").value = state.search;
+  document.getElementById("onlyDiffChk").checked = state.onlyDiff;
+
+  const res = await fetch("/api/comparisons?group=" + encodeURIComponent(state.group));
+  const comps = await res.json();
+  const sel = document.getElementById("compSelect");
+  if (Array.isArray(comps) && comps.length) {
+    sel.innerHTML = comps.map(c =>
+      `<option value="${c.comparison_id}">#${c.comparison_id} (run ${c.run_id}, ${c.baseline_mode}${c.baseline_db ? ':' + c.baseline_db : ''}${c.is_primary ? ', PRIMARY' : ''})</option>`
+    ).join("");
+    if (state.comparisonId) sel.value = state.comparisonId;
+    else state.comparisonId = String(comps[0].comparison_id);
+  }
+  await loadTree();
+
+  sel.addEventListener("change", () => { state.comparisonId = sel.value; loadTree(); });
+  document.getElementById("ownerSelect").addEventListener("change", e => { state.owner = e.target.value; render(); });
+  document.getElementById("dbSelect").addEventListener("change", e => { state.db = e.target.value; render(); });
+  document.getElementById("searchInput").addEventListener("input", e => { state.search = e.target.value; render(); });
+  document.getElementById("onlyDiffChk").addEventListener("change", e => { state.onlyDiff = e.target.checked; render(); });
+  document.getElementById("expandAllBtn").addEventListener("click", () => {
+    document.querySelectorAll("details.table-card, details.branch.has-diff").forEach(d => d.open = true);
+  });
+  document.getElementById("collapseAllBtn").addEventListener("click", () => {
+    document.querySelectorAll("details.table-card, details.branch").forEach(d => d.open = false);
+  });
+}
+init();
+</script>
+</body>
+</html>

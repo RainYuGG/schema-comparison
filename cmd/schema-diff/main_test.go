@@ -26,7 +26,7 @@ func TestCLISubcommandRoutingAndExitCodes(t *testing.T) {
 	}
 
 	// 3. Missing -c config flag -> ExitFailed
-	for _, cmd := range []string{"migrate", "test-conn", "run", "recompare"} {
+	for _, cmd := range []string{"migrate", "test-conn", "run", "recompare", "serve"} {
 		out.Reset()
 		errBuf.Reset()
 		if code := runCLI([]string{cmd}, &out, &errBuf); code != app.ExitFailed {
@@ -44,5 +44,14 @@ func TestCLISubcommandRoutingAndExitCodes(t *testing.T) {
 	}
 	if opts.configPath != "cfg.yaml" || opts.runID != "all" || opts.baseline != "F12" || !opts.promotePrimary {
 		t.Fatalf("unexpected parsed recompare flags: %+v", opts)
+	}
+
+	// 5. Valid flag parsing for serve (--addr)
+	sOpts, err := parseServeFlags([]string{"-c", "cfg.yaml", "--addr", "127.0.0.1:9090"})
+	if err != nil {
+		t.Fatalf("parseServeFlags: %v", err)
+	}
+	if sOpts.configPath != "cfg.yaml" || sOpts.addr != "127.0.0.1:9090" {
+		t.Fatalf("unexpected parsed serve flags: %+v", sOpts)
 	}
 }

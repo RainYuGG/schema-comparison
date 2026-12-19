@@ -227,6 +227,21 @@
         "defaults": { "custom": { "align": "auto", "filterable": true } },
         "overrides": [
           {
+            "matcher": { "id": "byName", "options": "object_name" },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "targetBlank": true,
+                    "title": "開啟樹狀展開檢視 (Open in Tree Diff UI)",
+                    "url": "${tree_ui_url}/?group=${group_name}&comparison_id=${comparison_id}&owner=${__data.fields.logical_owner}&table=${__data.fields.object_name}"
+                  }
+                ]
+              }
+            ]
+          },
+          {
             "matcher": { "id": "byName", "options": "matrix_summary" },
             "properties": [{ "id": "custom.width", "value": 360 }]
           },
@@ -292,7 +307,26 @@
     },
     {
       "datasource": { "type": "mysql", "uid": "${datasource}" },
-      "fieldConfig": { "defaults": { "custom": { "filterable": true } }, "overrides": [] },
+      "fieldConfig": {
+        "defaults": { "custom": { "filterable": true } },
+        "overrides": [
+          {
+            "matcher": { "id": "byName", "options": "object_name" },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "targetBlank": true,
+                    "title": "在樹狀檢視開啟此 DB 修補明細 (Open in Tree Diff UI)",
+                    "url": "${tree_ui_url}/?group=${group_name}&comparison_id=${comparison_id}&owner=${__data.fields.logical_owner}&table=${__data.fields.object_name}&db=${__data.fields.db_name}"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
       "gridPos": { "h": 10, "w": 24, "x": 0, "y": 37 },
       "id": 402,
       "options": { "showHeader": true },
@@ -488,6 +522,14 @@
         ],
         "query": "MISSING,EXTRA,DIFF,MISSING_AND_DIFF",
         "type": "custom"
+      },
+      {
+        "current": { "selected": true, "text": "http://localhost:8080", "value": "http://localhost:8080" },
+        "hide": 0,
+        "label": "Tree UI URL",
+        "name": "tree_ui_url",
+        "query": "http://localhost:8080",
+        "type": "textbox"
       }
     ]
   },
