@@ -61,14 +61,33 @@ func TestWebServerEndpoints(t *testing.T) {
 		t.Fatalf("decode comparisons: (%+v, %v)", comps, err)
 	}
 
-	// 4. GET /api/tree
+	// 4. GET /api/tree with server-side pagination metadata
 	rec = httptest.NewRecorder()
-	srv.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/tree?group=default&comparison_id=18", nil))
+	srv.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/tree?group=default&comparison_id=18&page=1&page_size=25", nil))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("GET /api/tree status=%d body=%s", rec.Code, rec.Body.String())
 	}
 	var resp TreeResponse
-	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil || resp.Meta.ComparisonID != 18 {
-		t.Fatalf("decode tree response: (%+v, %v)", resp.Meta, err)
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil || resp.Meta.ComparisonID != 18 || resp.Page != 1 || resp.PageSize != 25 {
+		t.Fatalf("decode tree response: (%+v, %v)", resp, err)
+	}
+
+	// 5. GET /api/patterns
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/patterns?group=default&comparison_id=18", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/patterns status=%d body=%s", rec.Code, rec.Body.String())
+	}
+
+	// 6. GET /api/patch-sql requires db param; returns SQL text when db provided
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/patch-sql?group=default&comparison_id=18", nil))
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("GET /api/patch-sql without db status=%d, want 400", rec.Code)
+	}
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/patch-sql?group=default&comparison_id=18&db=F18&download=1", nil))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "Oracle 19c Draft Remediation SQL for DB: F18") {
+		t.Fatalf("GET /api/patch-sql status=%d body=%s", rec.Code, rec.Body.String())
 	}
 }

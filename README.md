@@ -102,15 +102,24 @@ Re-evaluate diffs against a chosen golden baseline DB (or re-apply updated `igno
 ./schema-diff recompare -c config.yaml --run-id all --baseline F12 --promote-primary
 ```
 
-## Interactive Table-Centric Tree Diff UI (`serve`)
+## Interactive Table-Centric Tree Diff UI (`serve`) & Draft SQL Generator (`gen-sql`)
 
-Because Grafana tables are flat, `schema-diff` embeds a lightweight, zero-CDN read-only Web UI reading directly from MariaDB that groups each table's Columns, Constraints, Partitions, Indexes, Triggers, Synonyms, and Privileges into a collapsible tree (identical items collapsed by default, divergent branches expanded):
+Because Grafana tables are flat—and fleets with **10,000+ tables** need pattern-level triage rather than scrolling table-by-table—`schema-diff` includes:
 
-```bash
-./schema-diff serve -c config.yaml --addr :8080
-```
+1. **Server-side filtered & paginated Tree UI + Diff Pattern Clustering (`serve`)**:
+   ```bash
+   ./schema-diff serve -c config.yaml --addr :8080
+   ```
+   - **Patterns tab (`📊 差異模式聚類`)**: Collapses systemic drift (e.g., 3,000 tables missing the same `GRANT INSERT`) into 1 prioritized row sorted by severity (**P0** structural/data risk → **P1** index/partition → **P2** privs/synonyms/code → **P3** stray `EXTRA` cleanup).
+   - **Tree tab (`🌲 Table 樹狀檢視`)**: Server-side `only_diff=1` + 50-table pagination keeps 10,000+ table fleets responsive; identical items stay collapsed while divergent items auto-expand with **1-click "📋 複製修補 SQL"** and **"⬇ 下載此 DB 修補 SQL"** buttons.
+   - Set **Tree UI URL** (`$tree_ui_url`) in Grafana to jump straight from any Grafana table row into its expanded diff tree.
 
-In Grafana's dashboard variable bar, set **Tree UI URL** (`$tree_ui_url`) to your `schema-diff serve` address (e.g. `http://report-host:8080`). Clicking any `object_name` in Grafana's Panoramic Matrix or Per-DB Repair Worklist will jump directly to that table's expanded diff tree (preserving `comparison_id`, `owner`, `table`, and `db` filters).
+2. **Batch Draft Patch SQL CLI (`gen-sql`)** — generates reviewable Oracle 19c SQL with each DB's real `actual_owner` (e.g., `F18SAR`); destructive `DROP`/`REVOKE` statements are always commented out with `-- [REVIEW BEFORE RUN]`:
+   ```bash
+   ./schema-diff gen-sql -c config.yaml --db F18 --severity P0,P1 --out patches/F18_batch1.sql
+   ./schema-diff gen-sql -c config.yaml --db F18 --type TAB_PRIV --out patches/F18_privs.sql
+   ```
+   *(Tip for 10,000+ tables per DB: increase `oracle_defaults.query_timeout` from `60s` to `180s` and test on 1–2 DBs first.)*
 
 ## Cron Deployment
 

@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/signal"
 	"sort"
+	"strconv"
 	"strings"
 	"syscall"
 	"text/tabwriter"
@@ -18,7 +19,9 @@ import (
 
 	"github.com/RainYuGG/schema-comparison/internal/app"
 	"github.com/RainYuGG/schema-comparison/internal/config"
+	"github.com/RainYuGG/schema-comparison/internal/model"
 	"github.com/RainYuGG/schema-comparison/internal/oracle"
+	"github.com/RainYuGG/schema-comparison/internal/patch"
 	"github.com/RainYuGG/schema-comparison/internal/store"
 	"github.com/RainYuGG/schema-comparison/internal/web"
 )
@@ -50,6 +53,8 @@ func runCLI(args []string, stdout, stderr io.Writer) int {
 		return cmdRecompare(ctx, rest, stdout, stderr)
 	case "serve":
 		return cmdServe(ctx, rest, stdout, stderr)
+	case "gen-sql":
+		return cmdGenSQL(ctx, rest, stdout, stderr)
 	case "-h", "--help", "help":
 		printUsage(stdout)
 		return app.ExitOK
@@ -74,7 +79,9 @@ Commands:
   recompare  -c <config.yaml> --run-id <latest|id|all> --baseline <majority|db_name> [--promote-primary]
       Re-run diff purely from MariaDB snapshots (zero Oracle queries) with current ignore_rules.
   serve      -c <config.yaml> [--addr :8080] [--log-format text|json]
-      Start lightweight read-only Table-centric Tree Diff Web UI reading MariaDB (supports Grafana Data Links).`)
+      Start lightweight read-only Table-centric Tree Diff Web UI reading MariaDB (supports Grafana Data Links).
+  gen-sql    -c <config.yaml> --db <db_name> [--comparison-id latest|id] [--severity P0,P1] [--type TABLE,INDEX,TAB_PRIV] [--owner SAR] [--out patch.sql]
+      Generate reviewable Oracle 19c draft remediation SQL for one DB (destructive statements commented out).`)
 }
 
 func newLogger(w io.Writer, format string) *slog.Logger {
@@ -375,6 +382,121 @@ func cmdServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 		}
 		return app.ExitOK
 	}
+}
+
+type genSQLFlagValues struct {
+	configPath   string
+	logFormat    string
+	dbName       string
+	comparisonID string
+	severity     string
+	types        string
+	owner        string
+	table        string
+	outPath      string
+}
+
+func parseGenSQLFlags(args []string) (genSQLFlagValues, error) {
+	var v genSQLFlagValues
+	fs := flag.NewFlagSet("gen-sql", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	fs.StringVar(&v.configPath, "c", "", "path to config.yaml")
+	fs.StringVar(&v.logFormat, "log-format", "text", "log format: text or json")
+	fs.StringVar(&v.dbName, "db", "", "target Oracle DB name (required)")
+	fs.StringVar(&v.comparisonID, "comparison-id", "latest", "comparison_id or 'latest'")
+	fs.StringVar(&v.severity, "severity", "", "comma-separated severities: P0,P1,P2,P3")
+	fs.StringVar(&v.types, "type", "", "comma-separated object types: TABLE,INDEX,TAB_PRIV,...")
+	fs.StringVar(&v.owner, "owner", "", "logical owner filter")
+	fs.StringVar(&v.table, "table", "", "table/object name filter")
+	fs.StringVar(&v.outPath, "out", "", "output .sql file path (defaults to stdout)")
+	if err := fs.Parse(args); err != nil {
+		return v, err
+	}
+	if v.configPath == "" {
+		return v, fmt.Errorf("-c <config.yaml> is required")
+	}
+	if strings.TrimSpace(v.dbName) == "" {
+		return v, fmt.Errorf("--db <db_name> is required")
+	}
+	return v, nil
+}
+
+func cmdGenSQL(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	v, err := parseGenSQLFlags(args)
+	if err != nil {
+		fmt.Fprintf(stderr, "error: %v\n", err)
+		return app.ExitFailed
+	}
+
+	logger := newLogger(stderr, v.logFormat)
+	cfg, err := config.Load(v.configPath)
+	if err != nil {
+		fmt.Fprintf(stderr, "config error: %v\n", err)
+		return app.ExitFailed
+	}
+	st, err := openStoreFromConfig(cfg, logger)
+	if err != nil {
+		fmt.Fprintf(stderr, "mariadb error: %v\n", err)
+		return app.ExitFailed
+	}
+	defer st.Close()
+
+	var compID int64
+	if raw := strings.TrimSpace(v.comparisonID); raw != "" && !strings.EqualFold(raw, "latest") {
+		id, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || id <= 0 {
+			fmt.Fprintf(stderr, "invalid --comparison-id %q\n", v.comparisonID)
+			return app.ExitFailed
+		}
+		compID = id
+	}
+
+	data, err := st.LoadComparisonTreeData(ctx, cfg.GroupName, compID)
+	if err != nil {
+		fmt.Fprintf(stderr, "load comparison failed: %v\n", err)
+		return app.ExitFailed
+	}
+
+	var sevs []patch.Severity
+	if strings.TrimSpace(v.severity) != "" {
+		for _, p := range strings.Split(v.severity, ",") {
+			if s := strings.ToUpper(strings.TrimSpace(p)); s != "" {
+				sevs = append(sevs, patch.Severity(s))
+			}
+		}
+	}
+	var types []model.ObjectType
+	if strings.TrimSpace(v.types) != "" {
+		for _, p := range strings.Split(v.types, ",") {
+			if t := strings.ToUpper(strings.TrimSpace(p)); t != "" {
+				types = append(types, model.ObjectType(t))
+			}
+		}
+	}
+
+	script, err := patch.GenerateDBPatchSQL(data, patch.SQLGenOptions{
+		DBName:      v.dbName,
+		Severities:  sevs,
+		ObjectTypes: types,
+		Owner:       v.owner,
+		Table:       v.table,
+	})
+	if err != nil {
+		fmt.Fprintf(stderr, "gen-sql failed: %v\n", err)
+		return app.ExitFailed
+	}
+
+	if v.outPath != "" {
+		if err := os.WriteFile(v.outPath, []byte(script.SQL), 0o644); err != nil {
+			fmt.Fprintf(stderr, "write %q: %v\n", v.outPath, err)
+			return app.ExitFailed
+		}
+		fmt.Fprintf(stdout, "wrote %d draft SQL statement(s) to %s\n", script.StatementCount, v.outPath)
+		return app.ExitOK
+	}
+
+	_, _ = io.WriteString(stdout, script.SQL)
+	return app.ExitOK
 }
 
 func formatOwnerMap(m map[string]string) string {

@@ -26,7 +26,7 @@ func TestCLISubcommandRoutingAndExitCodes(t *testing.T) {
 	}
 
 	// 3. Missing -c config flag -> ExitFailed
-	for _, cmd := range []string{"migrate", "test-conn", "run", "recompare", "serve"} {
+	for _, cmd := range []string{"migrate", "test-conn", "run", "recompare", "serve", "gen-sql"} {
 		out.Reset()
 		errBuf.Reset()
 		if code := runCLI([]string{cmd}, &out, &errBuf); code != app.ExitFailed {
@@ -53,5 +53,14 @@ func TestCLISubcommandRoutingAndExitCodes(t *testing.T) {
 	}
 	if sOpts.configPath != "cfg.yaml" || sOpts.addr != "127.0.0.1:9090" {
 		t.Fatalf("unexpected parsed serve flags: %+v", sOpts)
+	}
+
+	// 6. Valid flag parsing for gen-sql (--db, --severity, --type, --out)
+	gOpts, err := parseGenSQLFlags([]string{"-c", "cfg.yaml", "--db", "F18", "--severity", "P0,P1", "--type", "TABLE,INDEX", "--out", "f18.sql"})
+	if err != nil {
+		t.Fatalf("parseGenSQLFlags: %v", err)
+	}
+	if gOpts.dbName != "F18" || gOpts.severity != "P0,P1" || gOpts.types != "TABLE,INDEX" || gOpts.outPath != "f18.sql" {
+		t.Fatalf("unexpected parsed gen-sql flags: %+v", gOpts)
 	}
 }

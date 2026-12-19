@@ -7,16 +7,33 @@ import (
 
 	"github.com/RainYuGG/schema-comparison/internal/model"
 	"github.com/RainYuGG/schema-comparison/internal/normalize"
+	"github.com/RainYuGG/schema-comparison/internal/patch"
 	"github.com/RainYuGG/schema-comparison/internal/store"
 )
 
-// TreeResponse is the JSON payload returned by GET /api/tree.
+// TreeResponse is the JSON payload returned by GET /api/tree (server-side filtered & paginated).
 type TreeResponse struct {
-	Meta       store.ComparisonMeta `json:"meta"`
-	Owners     []string             `json:"owners"`
-	DBs        []string             `json:"dbs"`
-	Tables     []TableNode          `json:"tables"`
-	Standalone []StandaloneNode     `json:"standalone"`
+	Meta           store.ComparisonMeta `json:"meta"`
+	Owners         []string             `json:"owners"`
+	DBs            []string             `json:"dbs"`
+	TotalTables    int                  `json:"total_tables"`
+	FilteredTables int                  `json:"filtered_tables"`
+	Page           int                  `json:"page"`
+	PageSize       int                  `json:"page_size"`
+	TotalPages     int                  `json:"total_pages"`
+	Tables         []TableNode          `json:"tables"`
+	Standalone     []StandaloneNode     `json:"standalone"`
+}
+
+// TreeFilter specifies server-side filtering and pagination for 10,000+ table fleets.
+type TreeFilter struct {
+	OnlyDiff bool
+	Owner    string
+	DB       string
+	Query    string
+	Severity patch.Severity
+	Page     int
+	PageSize int
 }
 
 // DetailItem represents one actionable discrepancy leaf inside a tree branch.
@@ -57,6 +74,7 @@ type TableNode struct {
 	LogicalOwner     string            `json:"logical_owner"`
 	TableName        string            `json:"table_name"`
 	Status           model.DiffStatus  `json:"status"`
+	Severity         patch.Severity    `json:"severity,omitempty"`
 	MatrixSummary    string            `json:"matrix_summary,omitempty"`
 	TotalDivergent   int               `json:"total_divergent"`
 	AffectedDBs      []string          `json:"affected_dbs,omitempty"`
@@ -394,16 +412,25 @@ func BuildTree(data *store.ComparisonTreeData) TreeResponse {
 		if tn.Status != model.StatusMatch && tn.TotalDivergent == 0 {
 			tn.TotalDivergent = 1
 		}
+		tn.Severity = computeTableSeverity(tn)
 		for d := range tableAffected[id] {
 			tn.AffectedDBs = append(tn.AffectedDBs, d)
 		}
 		sort.Strings(tn.AffectedDBs)
 		resp.Tables = append(resp.Tables, *tn)
 	}
+	resp.TotalTables = len(resp.Tables)
+	resp.FilteredTables = len(resp.Tables)
+	resp.Page = 1
+	resp.PageSize = len(resp.Tables)
+	resp.TotalPages = 1
 	sort.Slice(resp.Tables, func(i, j int) bool {
 		a, b := resp.Tables[i], resp.Tables[j]
 		if (a.TotalDivergent > 0) != (b.TotalDivergent > 0) {
 			return a.TotalDivergent > 0
+		}
+		if a.TotalDivergent > 0 && patch.SeverityRank(a.Severity) != patch.SeverityRank(b.Severity) {
+			return patch.SeverityRank(a.Severity) < patch.SeverityRank(b.Severity)
 		}
 		if a.LogicalOwner != b.LogicalOwner {
 			return a.LogicalOwner < b.LogicalOwner
@@ -453,4 +480,118 @@ func unionAffected(dets []DetailItem) []string {
 
 func sortChildNodes(items []ChildObjectNode) {
 	sort.Slice(items, func(i, j int) bool { return items[i].Name < items[j].Name })
+}
+
+func computeTableSeverity(tn *TableNode) patch.Severity {
+	if tn.TotalDivergent == 0 {
+		return ""
+	}
+	best := patch.SevP3
+	consider := func(s patch.Severity) {
+		if patch.SeverityRank(s) < patch.SeverityRank(best) {
+			best = s
+		}
+	}
+	if tn.Status == model.StatusMissing || tn.Columns.DivergentCount > 0 || tn.Constraints.DivergentCount > 0 {
+		consider(patch.SevP0)
+	}
+	if tn.Indexes.DivergentCount > 0 || tn.Partitions.DivergentCount > 0 {
+		consider(patch.SevP1)
+	}
+	if tn.Triggers.DivergentCount > 0 || tn.SynonymsAndPrivs.DivergentCount > 0 {
+		consider(patch.SevP2)
+	}
+	return best
+}
+
+// ApplyFilterAndPagination filters tables/standalone server-side and slices Tables by page/page_size
+// so 10,000+ table fleets stay fast in the browser.
+func ApplyFilterAndPagination(resp TreeResponse, f TreeFilter) TreeResponse {
+	if f.Page < 1 {
+		f.Page = 1
+	}
+	if f.PageSize < 1 {
+		f.PageSize = 50
+	}
+	if f.PageSize > 200 {
+		f.PageSize = 200
+	}
+	upperOwner := strings.ToUpper(strings.TrimSpace(f.Owner))
+	upperDB := strings.ToUpper(strings.TrimSpace(f.DB))
+	upperQ := strings.ToUpper(strings.TrimSpace(f.Query))
+
+	filteredTables := make([]TableNode, 0, len(resp.Tables))
+	for _, t := range resp.Tables {
+		if f.OnlyDiff && t.TotalDivergent == 0 {
+			continue
+		}
+		if upperOwner != "" && strings.ToUpper(t.LogicalOwner) != upperOwner {
+			continue
+		}
+		if f.Severity != "" && t.Severity != f.Severity {
+			continue
+		}
+		if upperDB != "" && !containsFold(t.AffectedDBs, upperDB) && f.OnlyDiff {
+			continue
+		}
+		if upperQ != "" && !strings.Contains(strings.ToUpper(t.LogicalOwner+"."+t.TableName), upperQ) {
+			continue
+		}
+		filteredTables = append(filteredTables, t)
+	}
+
+	filteredStandalone := make([]StandaloneNode, 0, len(resp.Standalone))
+	for _, s := range resp.Standalone {
+		if f.OnlyDiff && s.Status == model.StatusMatch {
+			continue
+		}
+		if upperOwner != "" && strings.ToUpper(s.Key.LogicalOwner) != upperOwner {
+			continue
+		}
+		if upperDB != "" && !containsFold(s.AffectedDBs, upperDB) && f.OnlyDiff {
+			continue
+		}
+		if upperQ != "" && !strings.Contains(strings.ToUpper(string(s.Key.Type)+" "+s.Key.LogicalOwner+"."+s.Key.Name), upperQ) {
+			continue
+		}
+		filteredStandalone = append(filteredStandalone, s)
+	}
+
+	totalFiltered := len(filteredTables)
+	totalPages := (totalFiltered + f.PageSize - 1) / f.PageSize
+	if totalPages < 1 {
+		totalPages = 1
+	}
+	if f.Page > totalPages {
+		f.Page = totalPages
+	}
+	start := (f.Page - 1) * f.PageSize
+	end := start + f.PageSize
+	if start > totalFiltered {
+		start = totalFiltered
+	}
+	if end > totalFiltered {
+		end = totalFiltered
+	}
+
+	resp.FilteredTables = totalFiltered
+	resp.Page = f.Page
+	resp.PageSize = f.PageSize
+	resp.TotalPages = totalPages
+	resp.Tables = filteredTables[start:end]
+	if len(filteredStandalone) > 100 {
+		resp.Standalone = filteredStandalone[:100]
+	} else {
+		resp.Standalone = filteredStandalone
+	}
+	return resp
+}
+
+func containsFold(slice []string, target string) bool {
+	for _, s := range slice {
+		if strings.EqualFold(s, target) {
+			return true
+		}
+	}
+	return false
 }

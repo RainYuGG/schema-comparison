@@ -12,15 +12,21 @@
   }
   * { box-sizing: border-box; }
   body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--text); font-size: 13px; }
-  header { position: sticky; top: 0; z-index: 10; background: #14171c; border-bottom: 1px solid var(--border); padding: 10px 16px; display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
-  header h1 { margin: 0; font-size: 15px; font-weight: 600; color: #fff; margin-right: 8px; }
+  header { position: sticky; top: 0; z-index: 10; background: #14171c; border-bottom: 1px solid var(--border); padding: 10px 16px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  header h1 { margin: 0; font-size: 15px; font-weight: 600; color: #fff; margin-right: 6px; }
   select, input[type=text], button { background: var(--card2); color: var(--text); border: 1px solid var(--border); border-radius: 4px; padding: 5px 8px; font-size: 12px; }
   button { cursor: pointer; }
   button:hover { border-color: var(--accent); }
+  button.primary { background: #1f6feb; border-color: #388bfd; color: #fff; font-weight: 600; }
+  button.primary:disabled { opacity: 0.45; cursor: not-allowed; }
   label.toggle { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); cursor: pointer; user-select: none; }
-  .meta-bar { padding: 8px 16px; background: var(--card); border-bottom: 1px solid var(--border); display: flex; flex-wrap: wrap; gap: 16px; font-size: 12px; color: var(--muted); }
+  .tabs { display: flex; gap: 4px; padding: 8px 16px 0; background: var(--card); border-bottom: 1px solid var(--border); }
+  .tab { padding: 7px 14px; border: 1px solid transparent; border-bottom: none; border-radius: 6px 6px 0 0; cursor: pointer; color: var(--muted); font-weight: 600; background: transparent; }
+  .tab.active { background: var(--bg); color: #fff; border-color: var(--border); }
+  .meta-bar { padding: 8px 16px; background: var(--card); border-bottom: 1px solid var(--border); display: flex; flex-wrap: wrap; gap: 16px; font-size: 12px; color: var(--muted); align-items: center; }
   .meta-bar strong { color: var(--text); }
   main { padding: 14px 16px; max-width: 1500px; margin: 0 auto; }
+  .pager { display: flex; gap: 10px; align-items: center; margin: 10px 0; color: var(--muted); font-size: 12px; }
   .section-title { font-size: 13px; font-weight: 600; color: var(--muted); margin: 16px 0 8px; text-transform: uppercase; letter-spacing: 0.5px; }
   details.table-card { background: var(--card); border: 1px solid var(--border); border-radius: 6px; margin-bottom: 8px; overflow: hidden; }
   details.table-card.highlight { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
@@ -32,6 +38,10 @@
   .tbl-name { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-weight: 600; font-size: 13px; }
   .actual-owner { font-family: ui-monospace, monospace; font-size: 11px; color: #79c0ff; background: rgba(87,148,242,0.14); padding: 1px 6px; border-radius: 3px; }
   .badge { font-size: 11px; font-weight: 600; padding: 1px 6px; border-radius: 3px; }
+  .b-P0 { background: rgba(248,81,73,0.28); color: #ff7b72; }
+  .b-P1 { background: rgba(210,153,34,0.25); color: #e3b341; }
+  .b-P2 { background: rgba(87,148,242,0.22); color: #79c0ff; }
+  .b-P3 { background: rgba(163,113,247,0.22); color: #d2a8ff; }
   .b-MATCH { background: rgba(63,185,80,0.16); color: var(--ok); }
   .b-DIFF { background: rgba(210,153,34,0.2); color: var(--warn); }
   .b-MISSING, .b-MISSING_AND_DIFF { background: rgba(248,81,73,0.2); color: var(--err); }
@@ -56,6 +66,7 @@
   .udiff .add { color: #7ee787; background: rgba(63,185,80,0.15); display: block; }
   .udiff .hunk { color: #79c0ff; display: block; }
   .empty { color: var(--muted); padding: 24px; text-align: center; }
+  .sql-btn { padding: 2px 7px; font-size: 11px; border-color: #388bfd; color: #79c0ff; }
 </style>
 </head>
 <body>
@@ -64,24 +75,39 @@
   <select id="compSelect" title="Comparison Run"></select>
   <select id="ownerSelect" title="Logical Owner"><option value="">All Owners</option></select>
   <select id="dbSelect" title="Oracle DB"><option value="">All DBs</option></select>
-  <input id="searchInput" type="text" placeholder="搜尋 Table / Object 名稱..." style="min-width:210px" />
+  <select id="sevSelect" title="Severity">
+    <option value="">All Severities</option>
+    <option value="P0">P0 (高風險結構)</option>
+    <option value="P1">P1 (索引/分區)</option>
+    <option value="P2">P2 (權限/同義詞/程式)</option>
+    <option value="P3">P3 (殘留/低風險)</option>
+  </select>
+  <input id="searchInput" type="text" placeholder="搜尋 Table / Object..." style="min-width:190px" />
   <label class="toggle"><input id="onlyDiffChk" type="checkbox" checked /> 只顯示有差異</label>
-  <button id="expandAllBtn" type="button">展開差異</button>
-  <button id="collapseAllBtn" type="button">全部折疊</button>
+  <button id="downloadSqlBtn" class="primary" type="button" disabled title="請先選擇單一 Oracle DB">⬇ 下載此 DB 修補 SQL</button>
 </header>
+<div class="tabs">
+  <button id="tabTree" class="tab active" type="button">🌲 Table 樹狀檢視 (Tree View)</button>
+  <button id="tabPatterns" class="tab" type="button">📊 差異模式聚類 (Patterns — 萬表快速盤點)</button>
+</div>
 <div class="meta-bar" id="metaBar">載入中...</div>
 <main id="app"></main>
 
 <script>
 const params = new URLSearchParams(window.location.search);
 let state = {
+  tab: params.get("tab") || "tree",
   group: params.get("group") || "default",
   comparisonId: params.get("comparison_id") || "",
   owner: (params.get("owner") || "").toUpperCase(),
   db: (params.get("db") || "").toUpperCase(),
+  severity: (params.get("severity") || "").toUpperCase(),
   search: params.get("table") || params.get("search") || "",
   onlyDiff: params.get("only_diff") !== "0",
-  tree: null
+  page: 1,
+  pageSize: 50,
+  tree: null,
+  patterns: []
 };
 
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -123,7 +149,6 @@ function renderBranch(title, branch) {
   const divCount = divItems.length;
   if (matched === 0 && divCount === 0) return "";
   if (state.onlyDiff && divCount === 0) {
-    // Still render collapsed 1-line summary so user sees identical items are collapsed, not missing!
     return `<details class="branch">
       <summary><span class="caret"></span><strong>${esc(title)}</strong><span class="matched-pill">(${matched} 項一致 — 已折疊)</span></summary>
       <div class="matched-list">${esc((branch.matched_names || []).join(", "))}</div>
@@ -158,38 +183,31 @@ function renderBranch(title, branch) {
   </details>`;
 }
 
-function render() {
+async function copyTableSQL(owner, table, btn) {
+  const targetDB = state.db;
+  if (!targetDB) { alert("請先在上方下拉選單選擇目標 Oracle DB！"); return; }
+  const qs = new URLSearchParams({ group: state.group, comparison_id: state.comparisonId, db: targetDB, owner, table });
+  const res = await fetch("/api/patch-sql?" + qs.toString());
+  const txt = await res.text();
+  await navigator.clipboard.writeText(txt);
+  const orig = btn.textContent;
+  btn.textContent = "✓ 已複製 SQL";
+  setTimeout(() => btn.textContent = orig, 1800);
+}
+
+function renderTreeView() {
   const tree = state.tree;
   if (!tree) return;
-  const m = tree.meta;
-  document.getElementById("metaBar").innerHTML = `
-    <span>Group: <strong>${esc(m.group_name)}</strong></span>
-    <span>Comparison: <strong>#${m.comparison_id}</strong> (Run #${m.run_id}, ${esc(m.baseline_mode)}${m.baseline_db ? ':' + esc(m.baseline_db) : ''})</span>
-    <span>Health: <strong>${m.success_dbs}/${m.total_dbs} (${esc(m.run_status)})</strong></span>
-    <span>Tables: <strong>${(tree.tables || []).length}</strong></span>
-    <span>Standalone: <strong>${(tree.standalone || []).length}</strong></span>
-  `;
-
+  const tables = tree.tables || [];
+  const standalone = tree.standalone || [];
   const q = state.search.trim().toUpperCase();
-  const tables = (tree.tables || []).filter(t => {
-    if (state.owner && t.logical_owner !== state.owner) return false;
-    if (state.onlyDiff && t.total_divergent === 0) return false;
-    if (state.db && !(t.affected_dbs || []).includes(state.db)) {
-      if (state.onlyDiff) return false;
-    }
-    if (q && !(`${t.logical_owner}.${t.table_name}`).toUpperCase().includes(q)) return false;
-    return true;
-  });
 
-  const standalone = (tree.standalone || []).filter(s => {
-    if (state.owner && s.key.logical_owner !== state.owner) return false;
-    if (state.onlyDiff && s.status === "MATCH") return false;
-    if (state.db && !(s.affected_dbs || []).includes(state.db) && state.onlyDiff) return false;
-    if (q && !(`${s.key.type} ${s.key.logical_owner}.${s.key.name}`).toUpperCase().includes(q)) return false;
-    return true;
-  });
+  let html = `<div class="pager">
+    <span>共 ${tree.total_tables} 張表，符合篩選 ${tree.filtered_tables} 張（第 ${tree.page} / ${tree.total_pages} 頁，每頁 ${tree.page_size} 張）</span>
+    <button type="button" id="prevPage" ${tree.page <= 1 ? 'disabled' : ''}>◀ 上一頁</button>
+    <button type="button" id="nextPage" ${tree.page >= tree.total_pages ? 'disabled' : ''}>下一頁 ▶</button>
+  </div>`;
 
-  let html = `<div class="section-title">Tables (${tables.length}) — 點擊展開欄位 / 約束 / 分區 / 索引 / Trigger / 權限</div>`;
   if (!tables.length) {
     html += `<div class="empty">目前篩選條件下沒有符合的 Table。</div>`;
   }
@@ -198,13 +216,18 @@ function render() {
     const autoOpen = exactTarget || tables.length <= 3;
     const actualOwnerBadge = state.db && t.per_db_owners && t.per_db_owners[state.db]
       ? `<span class="actual-owner">${esc(state.db)} actual_owner: ${esc(t.per_db_owners[state.db])}</span>` : "";
+    const sevBadge = t.severity ? `<span class="badge b-${esc(t.severity)}">${esc(t.severity)}</span>` : "";
     const statusBadge = t.total_divergent > 0 ? `<span class="badge b-${esc(t.status === 'MATCH' ? 'DIFF' : t.status)}">${t.total_divergent} 項差異</span>` : `<span class="badge b-MATCH">MATCH</span>`;
+    const copyBtn = state.db && t.total_divergent > 0
+      ? `<button type="button" class="sql-btn" onclick="event.preventDefault();copyTableSQL('${esc(t.logical_owner)}','${esc(t.table_name)}',this)">📋 複製修補 SQL</button>` : "";
     html += `<details class="table-card ${exactTarget ? 'highlight' : ''}" ${autoOpen ? 'open' : ''}>
       <summary>
         <span class="caret"></span>
+        ${sevBadge}
         <span class="tbl-name">${esc(t.logical_owner)}.${esc(t.table_name)}</span>
         ${actualOwnerBadge}
         ${statusBadge}
+        ${copyBtn}
         <span class="matrix">${esc(t.matrix_summary || "")}</span>
       </summary>
       <div class="tree-body">
@@ -236,33 +259,91 @@ function render() {
       </details>`;
     }
   }
+
+  document.getElementById("app").innerHTML = html;
+  const prev = document.getElementById("prevPage");
+  const next = document.getElementById("nextPage");
+  if (prev) prev.onclick = () => { if (state.page > 1) { state.page--; loadData(); } };
+  if (next) next.onclick = () => { if (state.page < tree.total_pages) { state.page++; loadData(); } };
+}
+
+function renderPatternsView() {
+  const list = state.patterns || [];
+  let html = `<div class="section-title">系統性差異模式聚類（共 ${list.length} 種模式，依 P0→P3 與影響表數排序）</div>`;
+  if (!list.length) {
+    html += `<div class="empty">目前篩選條件下沒有差異模式。</div>`;
+  } else {
+    html += `<table class="detail-table"><thead><tr><th>等級</th><th>影響物件數</th><th>類型 / Owner</th><th>差異模式</th><th>Ref → Other</th><th>影響 DB</th><th>範例物件（最多 25 筆）</th></tr></thead><tbody>`;
+    for (const p of list) {
+      const otherText = p.detail_kind === "SOURCE_DIFF" ? "(Unified Diff — 請切回 Tree View 檢視)" : p.other_value;
+      html += `<tr>
+        <td><span class="badge b-${esc(p.severity)}">${esc(p.severity)}</span></td>
+        <td><strong>${p.object_count}</strong></td>
+        <td class="mono">${esc(p.object_type)} / ${esc(p.logical_owner)}</td>
+        <td class="mono">${esc(p.detail_kind)} ${esc(p.item_name)} <span class="badge b-${esc(p.diff_action === 'MISMATCH' ? 'DIFF' : p.diff_action)}">${esc(p.diff_action)}</span></td>
+        <td class="mono">${esc(p.ref_value)} → ${esc(otherText)}</td>
+        <td class="mono">${p.affected_db_count} (${esc((p.affected_dbs || []).slice(0, 6).join(", "))}${p.affected_db_count > 6 ? "..." : ""})</td>
+        <td class="mono">${esc((p.sample_objects || []).join(", "))}${p.object_count > 25 ? " ..." : ""}</td>
+      </tr>`;
+    }
+    html += `</tbody></table>`;
+  }
   document.getElementById("app").innerHTML = html;
 }
 
-async function loadTree() {
-  const qs = new URLSearchParams({ group: state.group });
+async function loadData() {
+  document.getElementById("downloadSqlBtn").disabled = !state.db;
+  document.getElementById("tabTree").classList.toggle("active", state.tab === "tree");
+  document.getElementById("tabPatterns").classList.toggle("active", state.tab === "patterns");
+
+  const qs = new URLSearchParams({
+    group: state.group,
+    only_diff: state.onlyDiff ? "1" : "0",
+    page: String(state.page),
+    page_size: String(state.pageSize)
+  });
   if (state.comparisonId) qs.set("comparison_id", state.comparisonId);
-  const res = await fetch("/api/tree?" + qs.toString());
-  const data = await res.json();
-  if (!res.ok) {
-    document.getElementById("app").innerHTML = `<div class="empty">載入失敗：${esc(data.error || res.statusText)}</div>`;
+  if (state.owner) qs.set("owner", state.owner);
+  if (state.db) qs.set("db", state.db);
+  if (state.severity) qs.set("severity", state.severity);
+  if (state.search.trim()) qs.set("q", state.search.trim());
+
+  const [treeRes, patRes] = await Promise.all([
+    fetch("/api/tree?" + qs.toString()),
+    fetch("/api/patterns?" + qs.toString())
+  ]);
+  const treeData = await treeRes.json();
+  if (!treeRes.ok) {
+    document.getElementById("app").innerHTML = `<div class="empty">載入失敗：${esc(treeData.error || treeRes.statusText)}</div>`;
     return;
   }
-  state.tree = data;
+  state.tree = treeData;
+  state.patterns = patRes.ok ? await patRes.json() : [];
+
+  const m = treeData.meta;
+  document.getElementById("metaBar").innerHTML = `
+    <span>Group: <strong>${esc(m.group_name)}</strong></span>
+    <span>Comparison: <strong>#${m.comparison_id}</strong> (Run #${m.run_id}, ${esc(m.baseline_mode)}${m.baseline_db ? ':' + esc(m.baseline_db) : ''})</span>
+    <span>Health: <strong>${m.success_dbs}/${m.total_dbs} (${esc(m.run_status)})</strong></span>
+    <span>差異模式數: <strong>${state.patterns.length}</strong></span>
+    <span>篩選後 Table 數: <strong>${treeData.filtered_tables} / ${treeData.total_tables}</strong></span>
+  `;
 
   const ownerSel = document.getElementById("ownerSelect");
-  ownerSel.innerHTML = '<option value="">All Owners</option>' + (data.owners || []).map(o => `<option value="${esc(o)}">${esc(o)}</option>`).join("");
+  ownerSel.innerHTML = '<option value="">All Owners</option>' + (treeData.owners || []).map(o => `<option value="${esc(o)}">${esc(o)}</option>`).join("");
   ownerSel.value = state.owner;
 
   const dbSel = document.getElementById("dbSelect");
-  dbSel.innerHTML = '<option value="">All DBs</option>' + (data.dbs || []).map(d => `<option value="${esc(d)}">${esc(d)}</option>`).join("");
+  dbSel.innerHTML = '<option value="">All DBs</option>' + (treeData.dbs || []).map(d => `<option value="${esc(d)}">${esc(d)}</option>`).join("");
   dbSel.value = state.db;
 
-  render();
+  if (state.tab === "patterns") renderPatternsView();
+  else renderTreeView();
 }
 
 async function init() {
   document.getElementById("searchInput").value = state.search;
+  document.getElementById("sevSelect").value = state.severity;
   document.getElementById("onlyDiffChk").checked = state.onlyDiff;
 
   const res = await fetch("/api/comparisons?group=" + encodeURIComponent(state.group));
@@ -275,18 +356,29 @@ async function init() {
     if (state.comparisonId) sel.value = state.comparisonId;
     else state.comparisonId = String(comps[0].comparison_id);
   }
-  await loadTree();
+  await loadData();
 
-  sel.addEventListener("change", () => { state.comparisonId = sel.value; loadTree(); });
-  document.getElementById("ownerSelect").addEventListener("change", e => { state.owner = e.target.value; render(); });
-  document.getElementById("dbSelect").addEventListener("change", e => { state.db = e.target.value; render(); });
-  document.getElementById("searchInput").addEventListener("input", e => { state.search = e.target.value; render(); });
-  document.getElementById("onlyDiffChk").addEventListener("change", e => { state.onlyDiff = e.target.checked; render(); });
-  document.getElementById("expandAllBtn").addEventListener("click", () => {
-    document.querySelectorAll("details.table-card, details.branch.has-diff").forEach(d => d.open = true);
+  const reloadFirstPage = () => { state.page = 1; loadData(); };
+  sel.addEventListener("change", () => { state.comparisonId = sel.value; reloadFirstPage(); });
+  document.getElementById("ownerSelect").addEventListener("change", e => { state.owner = e.target.value; reloadFirstPage(); });
+  document.getElementById("dbSelect").addEventListener("change", e => { state.db = e.target.value; reloadFirstPage(); });
+  document.getElementById("sevSelect").addEventListener("change", e => { state.severity = e.target.value; reloadFirstPage(); });
+  document.getElementById("onlyDiffChk").addEventListener("change", e => { state.onlyDiff = e.target.checked; reloadFirstPage(); });
+  let searchTimer = null;
+  document.getElementById("searchInput").addEventListener("input", e => {
+    state.search = e.target.value;
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(reloadFirstPage, 220);
   });
-  document.getElementById("collapseAllBtn").addEventListener("click", () => {
-    document.querySelectorAll("details.table-card, details.branch").forEach(d => d.open = false);
+  document.getElementById("tabTree").addEventListener("click", () => { state.tab = "tree"; renderTreeView(); document.getElementById("tabTree").classList.add("active"); document.getElementById("tabPatterns").classList.remove("active"); });
+  document.getElementById("tabPatterns").addEventListener("click", () => { state.tab = "patterns"; renderPatternsView(); document.getElementById("tabPatterns").classList.add("active"); document.getElementById("tabTree").classList.remove("active"); });
+  document.getElementById("downloadSqlBtn").addEventListener("click", () => {
+    if (!state.db) return;
+    const qs = new URLSearchParams({ group: state.group, comparison_id: state.comparisonId, db: state.db, download: "1" });
+    if (state.severity) qs.set("severity", state.severity);
+    if (state.owner) qs.set("owner", state.owner);
+    if (state.search.trim()) qs.set("table", state.search.trim());
+    window.location.href = "/api/patch-sql?" + qs.toString();
   });
 }
 init();
