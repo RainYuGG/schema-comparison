@@ -1,11 +1,49 @@
-# Oracle peer comparison design
+# Oracle Schema 差異瀏覽器設計
 
-Operations staff need to see structural drift across groups of Oracle 19c+ services without letting report queries reach inline databases. A central nightly or manually invoked pure Go process reads the dictionary as LOG for the same configured owners on each peer. It collects tables, user columns and defaults, keys and checks, indexes, synonyms and direct object privileges. Preserve named definitions and quoted case. Ignore generated names, statistics and physical storage. Exclude application data, code, effective roles and repair DDL.
+**狀態**　現有版本已提供收集、差異比對與 Grafana 報表。下述 Web UI、完整快照及 API 為下一階段設計。[實作計畫](../plans/2026-12-19-schema-comparison.md)
 
-## Approaches
+## 使用情境與架構
 
-Standalone files cost less to operate for a one-off investigation. Adding exports to Grafana would create a second copy of sensitive expressions. For recurring checks the selected approach stages in MariaDB and publishes read-only views to restricted Grafana reviewers. They can see full differing expressions, membership, status, and collection times. No reference database is assumed.
+維運人員要從 40 台以上的 Oracle 19c+ 資料庫快速定位結構差異。主要入口採用繁體中文的 Schema Diff Explorer，Grafana 保留整體統計、90 天趨勢、收集健康度及既有差異頁。Grafana 的巢狀表格可用於摘要，自建介面則能控制多層展開、按需載入和逐欄比對。
 
-## Operations
+```text
+Oracle 各站（LOG 唯讀） → Go 定時收集與比對 → MariaDB
+                                            ├─ 唯讀 API → Schema Diff Explorer
+                                            └─ 報表 views → Grafana
+```
 
-Use a single binary, cron, environment secrets, a database lock and bounded parallelism. Compare canonical definitions by SHA-256 and stream by object. Publish the latest complete details per group atomically. Failures leave the prior result visible with a warning. Retain totals and health for 90 days. Test two targets before scaling and measure source impact during rollout.
+沿用單一 Go 執行檔。cron 每晚執行 run，部署後可手動執行。另以 serve 常駐提供 Go net/http API 及 go:embed 打包的靜態資源。兩個程序分開管理權限，只有收集程序能連 Oracle。Web 查詢、搜尋及切換比較範圍均讀取 MariaDB。
+
+## 從一張表找出差異
+
+預設顯示所選群組的全部 DB。頁首顯示上次完整比對時間、所選台數及最近收集狀態。左側用 Ant Design Tree 顯示結構，右側顯示所選節點的摘要與定義。下圖為模擬資料。
+
+```text
+▸ CIM                              全部相同
+▾ SAR                              1 張表有差異
+  ▾ ORDERS                         2 個子物件有差異
+    ▾ 欄位                         1 / 32 有差異
+      ▾ ORDER_NO                   長度不同
+          VARCHAR2(20 CHAR)        39 台  [查看清單]
+          VARCHAR2(30 CHAR)         1 台  F17
+      ▸ 其餘 31 個相同欄位
+    ▾ 索引                         1 / 5 有差異
+      ▾ IDX_ORDER_DATE             1 台缺少
+          存在                     39 台  [查看清單]
+          缺少                      1 台  F18
+    ▸ 限制條件                     8 個相同
+    ▸ 物件權限                     12 個相同
+```
+
+- 初次載入列出 schema，收合相同節點。自動展開有差異的 schema 至資料表清單。點選一張表後展開其有差異的類別，相同項目保留可展開的數量摘要。「只看差異」會隱藏相同分支，清除篩選可再查看。保留使用者手動收合的狀態。
+- 搜尋表名、欄位名與索引名，顯示完整路徑。點選結果直接定位，搜尋相同物件時可切換至全部。表本身的屬性差異也要顯示。私有與 PUBLIC 同義詞、非表物件的權限分別放在所屬 schema 下。
+- 選取物件後依完整定義分組，先顯示變動屬性、各組實際值、台數及站點清單。可選任兩個存在的版本，以 Monaco Diff Editor 唯讀並排顯示排序一致的 JSON。只有一個版本時顯示單份定義，缺少的站點另列。版本數量不代表正確性。
+- 支援同一群組內任選兩台以上重新比對。站點清單同時顯示 DB 標籤和該次收集的實際 owner，例如 F17 的 F17SAR。共用 CIM 直接使用同名設定。沿用 owner_map 的本機參照轉換，保留 SQL 文字、大小寫及遠端同義詞目標。
+
+## 比對及保存規則
+
+- 以最新成功發布的群組快照為準。每個邏輯物件下，相同定義按 SHA-256 去重並保留站點歸屬。40 台相同只保存一份內容。已比對且相同的物件也必須能查看定義。以表的存在範圍推導其子物件適用的站點。
+- 選定範圍內有缺漏標為「缺少」，存在兩種以上定義標為「定義不同」。兩者可並存，彙總差異物件數只計一次。缺表只報一次，子物件僅在有表的站點間比較。子物件沒有適用站點時不顯示。被設定但所有站點都找不到的 owner 仍列為缺少。
+- 上層以自身及子樹的結果顯示狀態。表本身一致但有欄位差異時，表仍要標出差異。只有選定站點的定義與存在狀態都一致時才能折疊為相同。
+- 保留表、使用者欄位、預設值、identity、索引、PK／UK／FK／CHECK、同義詞與直接物件權限的現有比對規則。忽略 Oracle 自動名稱差異、統計及實體儲存設定。不讀應用資料，不分析 PL/SQL、角色展開或自動修復 DDL。
+- 僅保留每組最新完整明細。收集失敗則維持前次報表並標示警告，超過 26 小時也標示過期。沒有完整快照時顯示原因，不能顯示「全部相同」。完整運算式可能含敏感內容，僅授權維運人員可查閱。

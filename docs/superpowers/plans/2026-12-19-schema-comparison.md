@@ -1,40 +1,52 @@
-# Oracle peer comparison implementation plan
+# Oracle Schema Diff Explorer 實作計畫
 
-> **For agentic workers:** Use executing-plans for these tasks.
+**目標**　讓維運人員能從 40 台以上的 Oracle DB 找出某張表及其子物件的差異，展開有差異的分支，折疊相同分支。
 
-**Goal:** Identify structural drift across peer Oracle databases.
-**Architecture:** A scheduled collector stages metadata, compares peers and publishes results through reporting views.
-**Tech Stack:** Go, go-ora, MariaDB, Grafana
-**Spec:** docs/superpowers/specs/2026-12-19-schema-comparison-design.md
+**設計依據**　[架構、操作範例與比對規則](../specs/2026-12-19-schema-comparison-design.md)
 
-## Global Constraints
+## 第一階段　已完成，保留現有介面
 
-Oracle 19c+, pure Go, two concurrent targets by default, nightly and manual execution, 90 days of totals and health. No Oracle writes or application data access.
+- [x] Go 與 go-ora 透過 LOG 唯讀收集 Oracle 19c+ 字典。預設同時兩台，支援 cron 與手動執行。
+- [x] YAML 群組與 owner_map 可將 F12SAR、F18SAR、F17SAR 及 SAR 歸為 SAR，CIM 沿用原名。
+- [x] MariaDB 暫存、串流比對、群組原子發布、失敗保留前次結果、90 天統計與健康紀錄。
+- [x] Grafana 三份報表及 validate、run、cleanup 指令。現行流程只保存差異物件明細，相同物件僅有彙總。
 
-## Review Focus
+## 第二階段　完整快照與樹狀查詢
 
-- Mixed case and ordered keys retain their meaning.
-- Generated names and identity sequences do not cause noise.
-- Large expressions reach the report intact.
-- Partial runs cannot replace the latest complete details.
-- Report readers can only query authorized views.
+### 1. 保存可瀏覽的最新快照
 
----
+- [ ] 新增向下相容的 MariaDB migration。新增每次收集的站點與實際 owner 對照、物件清單、去重定義及站點歸屬，以 run_id 隔離。保留現有報表 SQL 介面與資料權限。
+- [ ] 在 buildReport 跳過 MATCHED 之前輸出完整物件清單。沿用既有物件識別欄位與大小寫，建立穩定物件 ID。按群組快照、schema、父表、類型、物件名建立查詢索引。另保留預設全組的子樹統計及表本身狀態。
+- [ ] 每個物件的每種定義只存一次。全部適用站點相同時以共用標記表示，其他情形以站點對應版本，缺少單獨標記。差異明細由共用定義與歸屬產生，避免為 Explorer 和 Grafana 重複儲存完整文字。現有 report_details 仍只回傳差異。
+- [ ] 以新增的完整快照標記區分舊版結果。所有站點成功、明細與彙總完成後才在同一交易切換 published_runs。失敗保留前次結果。沿用工作鎖及分批清理機制，刪除未發布、被替換和暫存的明細，保留 90 天統計及收集健康紀錄。
+- [ ] 驗證 40 台相同、39 比 1、兩組各 20 台、同時缺少且定義不同、缺表及失敗回復。確認最新快照相同物件可查，Grafana 計數不變，舊版資料不會被誤判為完整。
 
-### Task 1: Read Oracle metadata
+### 2. 提供 Go 唯讀服務
 
-- [ ] In config_test.go and oracle_test.go test invalid groups, ordered columns, generated names, identity and long expressions. Run go test ./... expecting missing implementations.
-- [ ] Implement loadConfig(path string) (Config,error) in config.go, collect(ctx context.Context, db *sql.DB, owners []string, timeout time.Duration, emit func(Object) error) error in oracle.go and queries in dictionary.go. Object carries identity and string attributes.
-- [ ] Run go test ./... and a two-target pilot where available. Commit verified collector.
+- [ ] 新增 `schema-comparison serve --config config.yaml --listen 127.0.0.1:8080`。使用獨立的 `EXPLORER_DSN`，僅授予發布後的 Explorer views 與健康狀態 SELECT 權限。啟動時不要求 Oracle 密碼或報表寫入帳號。現有 CLI 與排程保持相容。
+- [ ] 以 Go net/http 提供下列 GET API。每個請求使用一致的 MariaDB 讀取快照。節點 ID 為不透明識別碼，物件名稱以資料欄位傳回，保留引號、大小寫及特殊字元。
 
-### Task 2: Compare peers and publish
+| 路徑 | 回傳 |
+| --- | --- |
+| /api/v1/groups | 群組、可選站點、發布版本、收集時間、狀態與過期原因 |
+| /api/v1/tree | parent 下的一層節點、物件類型、自身與子樹狀態、相同／缺少／不同計數及下一頁游標 |
+| /api/v1/search | 表、欄位、索引名稱符合的物件及其祖先路徑 |
+| /api/v1/objects/{id} | 各定義版本、變動屬性、站點與實際 owner、缺少名單及完整定義 |
 
-- [ ] In report_test.go test missing parents, equal and changed variants, concurrent runs, retention and failed publication. Run go test ./... expecting missing functions.
-- [ ] Create migrations/001_report.sql, report.go and compare.go. Stage batched Object rows and stream by identity. Publish latest via a transactional pointer and restricted views.
-- [ ] Run go test ./... with MariaDB and commit the reporting layer.
+- [ ] 除 groups 外請求皆帶 group 與 run_id。重複 peer 參數選定站點，預設全部，少於兩台或跨群組回傳 400。tree 支援 parent、diff_only 和 cursor，search 支援 q 和 cursor。每頁 100 筆，先差異再相同，同狀態按名稱及 ID 排序。版本已更新回傳 409，前端重新讀取群組並提示使用者。
+- [ ] 全組使用預先統計。子集依該次站點歸屬重新計算缺少、不同、相同及祖先數量，僅查詢所需分支的中繼資料，點選物件才取完整定義。沿用缺表抑制規則。測試選定兩台相同而全組不同、缺少父表、重複名稱、分頁及版本切換。
+- [ ] 預設綁定本機，正式部署放在具身分驗證與維運群組授權的 HTTPS 反向代理後。使用參數化查詢、讀取逾時與 Cache-Control: no-store。禁止將憑證、完整運算式或定義寫入日誌。以受限帳號驗證不能讀取暫存或未發布資料。
 
-### Task 3: Wire CLI and dashboards
+### 3. 實作繁體中文樹狀 Web UI
 
-- [ ] Test command selection, errors, view-backed dashboard queries and end-to-end results in main_test.go. Run go test ./... expecting missing entry points.
-- [ ] Implement execute(ctx context.Context, args []string) error in main.go, scheduling in run.go, dashboards in grafana/ and setup and rollout instructions in README.md.
-- [ ] Run go test ./..., go vet ./..., CGO_ENABLED=0 go build . and integration checks. Commit operations assets.
+- [ ] 在 web/ 使用 React、TypeScript、Vite、Ant Design Tree。右側用屬性比較表，進階比對才載入 Monaco Diff Editor。前端資源及 worker 全部本機打包，透過 go:embed 由 serve 同源提供。提供單一建置指令及鎖定版本的前端依賴，執行主機只需 Go 產出的執行檔。
+- [ ] 首頁提供群組、DB 多選、搜尋、只看差異、收合全部與展開目前表的差異。按需載入 schema → table → 物件類型 → 物件 → 定義分組。表屬性、schema 層同義詞與非表權限分開呈現。狀態加上圖示與文字。
+- [ ] 預設折疊相同節點並顯示數量，允許展開查看一致定義。右側依實際值列出台數與可展開的 DB 清單。支援自選兩版本並排比較，顯示完整長文字。搜尋結果定位後保留祖先路徑，切換群組、站點或版本時清除舊請求及快取。
+- [ ] 顯示上次完整發布時間、資料過期、收集失敗、首次尚未發布、無差異及搜尋無結果等狀態。時間採 Asia/Taipei。以瀏覽器測試鍵盤操作、篩選、收折、搜尋、長定義和站點切換。
+
+### 4. 驗收與上線
+
+- [ ] 使用 40 台模擬資料重現設計範例。確認 F17 的 ORDER_NO 長度與其餘 39 台不同，F18 缺少索引，CIM 完全相同仍能展開。選取兩台一致的 DB 後差異消失。另測 owner_map、同名表、重複自動命名限制條件和超過 4,000 字元的表達式。
+- [ ] 執行 Go race 測試、go vet、前端型別檢查、元件及瀏覽器測試。驗證整合建置、所有既有 Grafana 查詢與 CLI。服務在沒有 Oracle 網路和憑證時仍可瀏覽，首次載入不傳整棵樹或完整定義。
+- [ ] 先套用新增結構，再部署新版收集器。舊版僅有差異的群組在首次成功前繼續使用 Grafana，Explorer 顯示等待完整快照。用兩台實際站點試跑，量測 Oracle 負載、收集耗時、MariaDB 峰值空間與樹狀查詢延遲，再逐組擴大到 40 台以上。
+- [ ] 更新部署文件、唯讀授權、反向代理、服務啟停與監控。保留既有 Grafana 報表作為回退入口。若需回退收集器，先停用 serve，恢復上一版報表 views 和執行檔，保留新增資料表供查核。
