@@ -110,6 +110,7 @@ func buildReport(ctx context.Context, db *sql.DB, id int64, g Group) error {
 	members := batch{db: db, insert: `INSERT INTO comparison_members (run_id,item,peer,variant) VALUES `}
 	summaries := batch{db: db, insert: `INSERT INTO comparison_summary (run_id,peer,owner_name,object_type,matched,missing_count,different_count) VALUES `}
 	summary := totals{}
+	inventory := newInventory(db, id)
 	var all, parents []string
 	for _, p := range g.Databases {
 		all = append(all, p.Name)
@@ -129,17 +130,20 @@ func buildReport(ctx context.Context, db *sql.DB, id int64, g Group) error {
 		}
 		d := compare(peers, values)
 		summary.record(k, d)
-		if d.Status == "MATCHED" {
-			return nil
-		}
 		item++
-		if err := diffs.add(ctx, id, item, k.Owner, k.Table, k.Kind, k.Name, k.Qualifier, k.Generated, d.Status, strings.Join(d.Changed, ", ")); err != nil {
+		if err := inventory.record(ctx, item, k, d); err != nil {
 			return err
 		}
 		for i, v := range d.Variants {
 			if err := variants.add(ctx, id, item, i+1, v.hash, v.body); err != nil {
 				return err
 			}
+		}
+		if d.Status == "MATCHED" {
+			return nil
+		}
+		if err := diffs.add(ctx, id, item, k.Owner, k.Table, k.Kind, k.Name, k.Qualifier, k.Generated, d.Status, strings.Join(d.Changed, ", ")); err != nil {
+			return err
 		}
 		for peer, n := range d.Members {
 			if err := members.add(ctx, id, item, peer, n); err != nil {
@@ -161,7 +165,7 @@ func buildReport(ctx context.Context, db *sql.DB, id int64, g Group) error {
 			return err
 		}
 	}
-	return nil
+	return inventory.finish(ctx, g)
 }
 
 // The staging primary key places tables immediately before their children.

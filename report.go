@@ -81,6 +81,7 @@ func (l *jobLock) publish(ctx context.Context, id int64, group string) error {
 	defer tx.Rollback()
 	result, err := tx.ExecContext(ctx, `UPDATE collection_runs SET status='SUCCESS',finished_at=UTC_TIMESTAMP(6)
  WHERE run_id=? AND group_name=? AND status='RUNNING'
+ AND EXISTS (SELECT 1 FROM explorer_ready e WHERE e.run_id=collection_runs.run_id)
  AND NOT EXISTS (SELECT 1 FROM database_runs WHERE run_id=? AND status<>'SUCCESS')`, id, group, id)
 	if err != nil {
 		return err
@@ -107,7 +108,7 @@ func cleanup(ctx context.Context, db interface {
 			return err
 		}
 	}
-	for _, table := range []string{"snapshot_objects", "comparison_members", "comparison_variants", "comparison_diffs", "comparison_summary", "collection_runs"} {
+	for _, table := range []string{"snapshot_objects", "explorer_ready", "explorer_mapping", "explorer_inventory", "comparison_members", "comparison_variants", "comparison_diffs", "comparison_summary", "collection_runs"} {
 		where := "1=1"
 		var args []any
 		switch table {
