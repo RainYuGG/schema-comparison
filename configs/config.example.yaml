@@ -1,0 +1,94 @@
+# Oracle 19c N-way Schema Comparison Configuration
+# Copy to config.yaml and provide passwords via environment variables (never hardcode secrets here).
+
+group_name: default
+
+mariadb:
+  # Example DSN: schema_diff:secret@tcp(mariadb-host:3306)/schema_diff?parseTime=true&charset=utf8mb4
+  dsn_env: SCHEMA_DIFF_MARIADB_DSN
+
+oracle_defaults:
+  user: LOG_READONLY
+  password_env: SCHEMA_DIFF_ORACLE_PASS
+  port: 1521
+  query_timeout: 60s
+  connect_timeout: 15s
+  max_concurrent_dbs: 6
+  min_success_ratio: 0.90
+  tls: false
+
+comparison:
+  # MAJORITY (absence-inclusive majority vote) or FIXED_DB
+  baseline_mode: MAJORITY
+  baseline_db: ""
+  strict_column_order: false
+  include_tablespace: false
+  include_index_status: false
+  include_plsql_status: false
+  ignore_dblink: false
+  normalize_owner_in_source: true
+  normalize_sql_whitespace: false
+  matrix_inline_limit: 6
+  max_unified_diff_bytes: 16384
+  exclude_grantees:
+    - SYS
+    - SYSTEM
+  exclude_table_prefixes:
+    - MLOG$_
+    - RUPD$_
+
+retention:
+  keep_runs: 30
+
+# Global regex rules mapping actual Oracle 19c owners to logical owners.
+# Evaluated against DBA_USERS on each DB; per-DB owner_map overrides take precedence.
+schema_rules:
+  - pattern: '^CIM$'
+    logical_owner: CIM
+  - pattern: '^F\d+(SAR)$'
+    logical_owner: '$1'
+  - pattern: '^SAR$'
+    logical_owner: SAR
+
+# Optional regex rules for normalizing fab-prefixed privilege grantees (roles/users).
+grantee_rules:
+  - pattern: '^F\d+(SAR_.*)$'
+    logical_owner: '$1'
+
+# Known intentional differences (silenced from divergent count, still counted in ignored_objects).
+ignore_rules:
+  - object_type: TABLE
+    logical_owner: SAR
+    name_glob: 'TMP_*'
+    reason: 'Local staging tables'
+
+# Target 40+ Oracle 19c databases (plain username/password + Service Name).
+dbs:
+  - name: F12
+    host: 10.10.12.11
+    service_name: F12PROD
+    # Uses oracle_defaults user/password_env/port and schema_rules (CIM -> CIM, F12SAR -> SAR)
+
+  - name: F17
+    host: 10.10.17.11
+    service_name: F17PROD
+
+  - name: F18
+    host: 10.10.18.11
+    service_name: F18PROD
+    # Example per-DB credential & owner_map override:
+    # user: F18_LOG
+    # password_env: SCHEMA_DIFF_F18_PASS
+    # owner_map:
+    #   F18SAR: SAR
+
+  - name: F_STD
+    host: 10.10.20.11
+    service_name: STDPROD
+    # Matches CIM -> CIM and SAR -> SAR
+
+  # Temporarily disable a DB undergoing extended maintenance without triggering PARTIAL alerts:
+  # - name: F99
+  #   host: 10.10.99.11
+  #   service_name: F99PROD
+  #   enabled: false
