@@ -2,4 +2,8 @@ module github.com/RainYuGG/schema-comparison
 
 go 1.27.5
 
-require gopkg.in/yaml.v3 v3.0.1 // indirect
+require (
+	github.com/DATA-DOG/go-sqlmock v1.5.2 // indirect
+	github.com/sijms/go-ora/v2 v2.9.0 // indirect
+	gopkg.in/yaml.v3 v3.0.1 // indirect
+)
