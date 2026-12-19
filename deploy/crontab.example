@@ -1,0 +1,13 @@
+# Example crontab entry for off-peak Oracle 19c schema diff collection
+# Runs daily at 03:00 with flock overlap guard.
+#
+# Environment file (/etc/schema-diff/env, chmod 600):
+#   export SCHEMA_DIFF_MARIADB_DSN="schema_diff:STRONG_PASS@tcp(10.0.0.50:3306)/schema_diff?parseTime=true&charset=utf8mb4"
+#   export SCHEMA_DIFF_ORACLE_PASS="READONLY_LOG_PASS"
+#
+# Exit codes:
+#   0 = SUCCESS (all enabled DBs succeeded)
+#   2 = PARTIAL (some DBs failed, >= min_success_ratio succeeded; healthy DBs compared)
+#   1 = FAILED  (fatal error or < min_success_ratio)
+
+0 3 * * * /usr/bin/flock -n /var/lock/schema-diff.lock /bin/bash -c 'source /etc/schema-diff/env && /usr/local/bin/schema-diff run -c /etc/schema-diff/config.yaml --log-format json >> /var/log/schema-diff.log 2>&1; rc=$?; if [ $rc -eq 2 ]; then echo "$(date -Iseconds) WARN: partial DB extraction (rc=2)" >> /var/log/schema-diff.log; elif [ $rc -ne 0 ]; then echo "$(date -Iseconds) ERROR: schema-diff failed (rc=$rc)" >> /var/log/schema-diff.log; exit $rc; fi'
